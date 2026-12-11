@@ -20,26 +20,29 @@ DateTime nowPeru() {
       u.millisecond, u.microsecond);
 }
 
-// Proveedor principal: datos pre-agregados del backend (reemplaza ventasParaStatsProvider)
+// Proveedor principal: datos pre-agregados del backend (hoy, mes, semana, top)
 final resumenBackendProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   ref.keepAlive();
   return ref.watch(estadisticasRepositoryProvider).getResumen();
 });
 
-// Ventas crudas de TODO el historial — alimenta el detalle de ventas de un
-// día en ResumenTab. El backend cappea cada página a 500 (límite del query
-// param 'limit'), así que se pagina hasta agotar 'has_more' en vez de leer
-// una sola página — de lo contrario un día con ventas antiguas fuera de las
-// últimas 500 aparecía vacío en el detalle.
-final ventasParaStatsProvider = FutureProvider<List<VentaResponse>>((ref) async {
-  ref.keepAlive();
+// Ventas de UN día — alimenta el detalle de ventas de un día en ResumenTab.
+// El backend filtra por fecha (GET /ventas/?fecha=YYYY-MM-DD), así que solo
+// viajan las ventas de ese día sin importar cuántas filas tenga el Sheet.
+// Antes se bajaba TODO el historial paginado (crecía con cada venta).
+// La key se normaliza a medianoche para que la misma fecha comparta caché.
+// Se sigue paginando por si un día excepcional supera 500 items.
+final ventasDelDiaProvider =
+    FutureProvider.autoDispose.family<List<VentaResponse>, DateTime>((ref, dia) async {
   final repo = ref.watch(ventasRepositoryProvider);
   final ventas = <VentaResponse>[];
   var offset = 0;
   while (true) {
-    final page = await repo.getVentas(limit: 500, offset: offset, bypassCache: true);
+    final page = await repo.getVentas(
+      limit: 500, offset: offset, fecha: dia, bypassCache: true,
+    );
     ventas.addAll(page.items);
-    if (!page.hasMore) break;
+    if (!page.hasMore || page.items.isEmpty) break;
     offset += page.items.length;
   }
   return ventas;

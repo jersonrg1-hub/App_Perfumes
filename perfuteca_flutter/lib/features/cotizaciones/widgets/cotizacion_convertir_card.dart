@@ -440,7 +440,7 @@ class _CotizacionConvertirCardState
       container.invalidate(resumenBackendProvider);
       container.invalidate(resumenStatsProvider);
       container.invalidate(semanaStatsProvider);
-      container.invalidate(ventasParaStatsProvider);
+      container.invalidate(ventasDelDiaProvider);
       container.invalidate(tamaniosStatsProvider);
       container.invalidate(clientesStatsProvider);
       container.invalidate(historicoBackendProvider);

@@ -34,7 +34,7 @@ class _HistoricoTabState extends ConsumerState<HistoricoTab>
         icon: Icons.wifi_off_rounded,
         subtle: true,
         onRetry: () {
-          ref.invalidate(ventasParaStatsProvider);
+          ref.invalidate(ventasDelDiaProvider);
           ref.invalidate(historicoBackendProvider);
           ref.invalidate(historialGlobalProvider);
           ref.invalidate(perfumesMapProvider);
@@ -43,7 +43,7 @@ class _HistoricoTabState extends ConsumerState<HistoricoTab>
       data: (stats) => RefreshIndicator(
         color: AppColors.primary,
         onRefresh: () async {
-          ref.invalidate(ventasParaStatsProvider);
+          ref.invalidate(ventasDelDiaProvider);
           ref.invalidate(historicoBackendProvider);
           ref.invalidate(historialGlobalProvider);
           ref.invalidate(perfumesMapProvider);

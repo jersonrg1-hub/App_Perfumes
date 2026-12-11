@@ -134,7 +134,7 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
       ref.invalidate(pendientesProvider);
       ref.invalidate(historialProvider);
       ref.invalidate(resumenBackendProvider);
-      ref.invalidate(ventasParaStatsProvider);
+      ref.invalidate(ventasDelDiaProvider);
       state = const AsyncData(null);
       return true;
     } catch (e) {

@@ -43,7 +43,7 @@ class _ResumenTabState extends ConsumerState<ResumenTab>
           ref.invalidate(resumenBackendProvider);
           ref.invalidate(perfumesMapProvider);
           ref.invalidate(resumenStatsProvider);
-          ref.invalidate(ventasParaStatsProvider);
+          ref.invalidate(ventasDelDiaProvider);
         },
       ),
       data: (stats) => RefreshIndicator(
@@ -52,7 +52,7 @@ class _ResumenTabState extends ConsumerState<ResumenTab>
           ref.invalidate(resumenBackendProvider);
           ref.invalidate(perfumesMapProvider);
           ref.invalidate(resumenStatsProvider);
-          ref.invalidate(ventasParaStatsProvider);
+          ref.invalidate(ventasDelDiaProvider);
           await ref.read(resumenStatsProvider.future);
         },
         child: _ResumenBody(stats: stats),
@@ -810,7 +810,8 @@ class _VentasDiaSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ventasAsync      = ref.watch(ventasParaStatsProvider);
+    final ventasAsync      = ref.watch(
+        ventasDelDiaProvider(DateTime(fecha.year, fecha.month, fecha.day)));
     final perfumesMapAsync = ref.watch(perfumesMapProvider);
     final diaLabel =
         '${_diasSemana[fecha.weekday]} ${fecha.day} ${_mesesCortos[fecha.month]}';
@@ -840,19 +841,8 @@ class _VentasDiaSheet extends ConsumerWidget {
               child: Center(child: CircularProgressIndicator()),
             ),
             error: (_, __) => const Text('Error al cargar ventas'),
-            data: (ventas) {
+            data: (delDia) {
               final perfumesMap = perfumesMapAsync.value ?? {};
-              final delDia = ventas.where((v) {
-                if (v.fecha == null) return false;
-                try {
-                  final d = DateTime.parse(v.fecha!);
-                  return d.year == fecha.year &&
-                      d.month == fecha.month &&
-                      d.day == fecha.day;
-                } catch (_) {
-                  return false;
-                }
-              }).toList();
 
               if (delDia.isEmpty) {
                 return const Padding(

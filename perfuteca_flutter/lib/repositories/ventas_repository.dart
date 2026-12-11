@@ -25,6 +25,7 @@ class VentasRepository {
     int limit = 50,
     int offset = 0,
     String? estado,
+    DateTime? fecha,
     bool bypassCache = false,
   }) async {
     try {
@@ -34,6 +35,11 @@ class VentasRepository {
           'limit': limit,
           'offset': offset,
           if (estado != null) 'estado': estado,
+          // Solo el día (YYYY-MM-DD) — el backend filtra por fecha de calendario.
+          if (fecha != null)
+            'fecha': '${fecha.year.toString().padLeft(4, '0')}-'
+                '${fecha.month.toString().padLeft(2, '0')}-'
+                '${fecha.day.toString().padLeft(2, '0')}',
         },
         options: bypassCache
             ? _cache.noCache

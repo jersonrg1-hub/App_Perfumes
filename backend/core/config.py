@@ -65,11 +65,15 @@ COLUMNAS_VENTAS: list[str] = [
     "ID_Compra", "Fecha", "Comprador", "Celular",
     "ID_Perfume", "Ml_Vendido", "Precio_Cobrado",
     "Metodo_Pago", "Tipo_Envio", "Direccion", "Distrito", "Estado",
-    "alias",
+    "alias", "Agradecido",
 ]
 
 # Posición 1-indexed de la columna "Estado" en COLUMNAS_VENTAS (para batch_update)
 COL_ESTADO_NUM: int = COLUMNAS_VENTAS.index("Estado") + 1
+
+# Posición 1-indexed de "Agradecido" (col N): "" | Pendiente | Enviado | Omitido.
+# Se pone en "Pendiente" al marcar Entregado; Estado nunca cambia por esto.
+COL_AGRADECIDO_NUM: int = COLUMNAS_VENTAS.index("Agradecido") + 1
 
 COLUMNAS_COTIZACIONES: list[str] = [
     "ID_Cotizacion", "Fecha", "Celular", "Items", "Total", "Estado", "alias",

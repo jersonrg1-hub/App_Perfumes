@@ -152,7 +152,7 @@ def test_get_sale_rows_batch_una_sola_llamada():
 
             resultado = repo.get_sale_rows_batch([2, 3])
 
-    mock_sheet.batch_get.assert_called_once_with(["A2:M2", "A3:M3"])
+    mock_sheet.batch_get.assert_called_once_with(["A2:N2", "A3:N3"])
     assert set(resultado.keys()) == {2, 3}
     assert resultado[2]["ID_Compra"] == "V001"
     assert resultado[2]["Estado"] == "Pendiente"

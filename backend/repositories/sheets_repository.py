@@ -602,6 +602,7 @@ class SheetsRepository:
                 (cliente.get("distrito") or "").strip().title(),
                 "Pendiente",
                 cliente.get("alias") or "",
+                "",  # Agradecido — se llena al marcar Entregado
             ]
             for item in cesta
         ]

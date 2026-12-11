@@ -94,7 +94,7 @@ TZ_PERU = pytz.timezone("America/Lima")
 | GET | `/api/v1/catalogo/buscar` | NO | Buscar por texto/marca |
 | GET | `/api/v1/catalogo/{id}` | NO | Detalle de un perfume |
 | PUT | `/api/v1/catalogo/{id}/stock` | X-API-Key | Ajustar Stock_ml (ml_delta +agrega/-quita, clamp a 0) |
-| GET | `/api/v1/ventas/` | X-API-Key | Lista ventas paginada (limit/offset/estado) |
+| GET | `/api/v1/ventas/` | X-API-Key | Lista ventas paginada (limit/offset/estado/fecha YYYY-MM-DD) |
 | GET | `/api/v1/ventas/pendientes` | X-API-Key | Solo ventas con Estado=Pendiente |
 | GET | `/api/v1/ventas/cliente/{celular}` | X-API-Key | Historial + datos cliente para autocompletar |
 | POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |

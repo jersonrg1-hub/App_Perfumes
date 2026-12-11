@@ -15,7 +15,10 @@ Flujo de POST /ventas/:
     → retorna VentaRegistrada(id_compra="V042")
 """
 import threading
+from datetime import date
 from typing import Optional
+
+import pandas as pd
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -86,14 +89,17 @@ def listar_ventas(
     limit: int = Query(50, ge=1, le=500, description="Items por página"),
     offset: int = Query(0, ge=0, description="Items a omitir"),
     estado: Optional[str] = Query(None, description="Filtrar por estado"),
+    fecha: Optional[date] = Query(None, description="Solo ventas de este día (YYYY-MM-DD)"),
     repo: SheetsRepository = Depends(get_repo),
 ):
     """
     Historial de ventas paginado (excluye Anuladas).
     Cada objeto incluye 'fila_sheet' — Flutter lo guarda para PUT /{id}/estado.
 
-    Para Flutter: pantalla de historial y estadísticas.
+    Para Flutter: pantalla de historial y estadísticas. `fecha` lo usa el
+    detalle de ventas de un día en Estadísticas — evita bajar todo el historial.
     Ejemplo: GET /api/v1/ventas/?limit=20&offset=0&estado=Pendiente
+             GET /api/v1/ventas/?fecha=2026-12-10&limit=500
     """
     try:
         df = get_ventas_cached(repo)
@@ -102,6 +108,9 @@ def listar_ventas(
 
     if not df.empty and estado and "Estado" in df.columns:
         df = df[df["Estado"] == estado]
+
+    if not df.empty and fecha is not None and "Fecha" in df.columns:
+        df = df[pd.to_datetime(df["Fecha"], errors="coerce").dt.date == fecha]
 
     if not df.empty and "Fecha" in df.columns:
         df = df.sort_values(

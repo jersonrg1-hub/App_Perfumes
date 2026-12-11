@@ -32,6 +32,29 @@ void main() {
           startsWith('¡Hola! 🌸'));
     });
 
+    test('cliente recurrente: bienvenida de vuelta, singular', () {
+      final m = mensajeAgradecimiento(
+          comprador: 'Ana', cantidad: 1, recurrente: true);
+      expect(m, startsWith('¡Hola Ana! 🌸'));
+      expect(m, contains('¡Qué alegría tenerte de vuelta!'));
+      expect(m, contains('Muchísimas gracias por seguir confiando en nosotros.'));
+      expect(m, contains('tu decant te acompañe'));
+      expect(m, isNot(contains('por elegirnos')));
+      expect(m, endsWith('¡Un abrazo grande!'));
+    });
+
+    test('cliente recurrente: plural', () {
+      final m = mensajeAgradecimiento(
+          comprador: 'Ana', cantidad: 2, recurrente: true);
+      expect(m, contains('¡Qué alegría tenerte de vuelta!'));
+      expect(m, contains('tus 2 decants te acompañen'));
+    });
+
+    test('cliente nuevo no menciona volver', () {
+      final m = mensajeAgradecimiento(comprador: 'Ana', cantidad: 1);
+      expect(m, isNot(contains('de vuelta')));
+    });
+
     test('incluye agradecimiento por la confianza y cierre', () {
       final m = mensajeAgradecimiento(comprador: 'Ana', cantidad: 1);
       expect(m, contains('Muchísimas gracias por tu confianza'));

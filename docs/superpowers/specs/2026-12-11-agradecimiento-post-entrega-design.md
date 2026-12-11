@@ -109,3 +109,8 @@ Para nosotros es un gusto enorme que formes parte de la familia Perfuteca. Si ti
 1. Agregar encabezado `Agradecido` en la celda N1 de `Ventas_Pendientes` antes de desplegar.
 2. Desplegar backend en Render.
 3. Instalar APK nuevo.
+
+## Extensión (aprobada 2026-12-11)
+
+- **Cliente recurrente:** `GET /por-agradecer` agrega `compras_cliente` (ID_Compra distintos por `Celular`, sin anuladas). Flutter: `OrdenAgrupada.esClienteRecurrente` (>1) → `mensajeAgradecimiento(recurrente: true)` reemplaza "Muchísimas gracias por tu confianza y por elegirnos." por "¡Qué alegría tenerte de vuelta! Muchísimas gracias por seguir confiando en nosotros." La tarjeta muestra "Cliente que vuelve".
+- **Perfumes en la tarjeta:** lista `Nombre (Marca) · N ml` por ítem (mismo resolver que Pendientes: `perfumeDeItem` + `nombreFallbackItem`).

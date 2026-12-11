@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/mensaje_agradecimiento.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
+import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
+    show perfumesMapProvider;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/theme/app_colors.dart';
@@ -139,6 +141,7 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
         mensaje: mensajeAgradecimiento(
           comprador: orden.comprador,
           cantidad: orden.items.length,
+          recurrente: orden.esClienteRecurrente,
         ),
       );
     }
@@ -198,6 +201,7 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
   Widget build(BuildContext context) {
     final orden = widget.orden;
     final n = orden.items.length;
+    final perfumesMap = ref.watch(perfumesMapProvider).valueOrNull ?? {};
 
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -235,6 +239,21 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                       '${orden.celular != null ? ' · ${orden.celular}' : ''}',
                       style: AppTextStyles.bodySmall,
                     ),
+                    if (orden.esClienteRecurrente) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      Row(
+                        children: [
+                          const Icon(Icons.replay_rounded,
+                              size: 12, color: AppColors.gold),
+                          const SizedBox(width: AppSpacing.xs),
+                          Text(
+                            'Cliente que vuelve',
+                            style: AppTextStyles.bodySmall
+                                .copyWith(color: AppColors.gold),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -253,7 +272,33 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
               ),
             ],
           ),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.sm),
+          // Qué compró — para tener contexto al escribirle o si responde.
+          ...orden.itemsConNormId.map((entry) {
+            final perfume = perfumeDeItem(entry, perfumesMap);
+            final nombre = perfume != null
+                ? '${perfume.nombre} (${perfume.marca})'
+                : nombreFallbackItem(entry.item);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: Row(
+                children: [
+                  const Icon(Icons.circle, size: 5, color: AppColors.primary),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      '$nombre  ·  ${entry.item.mlVendido ?? '?'} ml',
+                      style: AppTextStyles.bodySmall
+                          .copyWith(color: AppColors.textSecondary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+          const SizedBox(height: AppSpacing.sm),
           Row(
             children: [
               TextButton(

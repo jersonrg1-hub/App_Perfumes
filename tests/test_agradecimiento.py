@@ -162,3 +162,22 @@ def test_agradecimiento_error_sheets_500():
     with pytest.raises(HTTPException) as exc:
         ventas_route.actualizar_agradecimiento("V001", body, repo=repo)
     assert exc.value.status_code == 500
+
+
+def test_por_agradecer_incluye_compras_del_cliente(monkeypatch):
+    df = pd.DataFrame([
+        # Ana: 2 compras distintas (V001 con 2 items + V002) → recurrente
+        {"ID_Compra": "V001", "Celular": "911111111", "Comprador": "Ana", "ID_Perfume": "P1",
+         "Estado": "Entregado", "Agradecido": "Pendiente", "fila_sheet": 2},
+        {"ID_Compra": "V001", "Celular": "911111111", "Comprador": "Ana", "ID_Perfume": "P2",
+         "Estado": "Entregado", "Agradecido": "Pendiente", "fila_sheet": 3},
+        {"ID_Compra": "V002", "Celular": "911111111", "Comprador": "Ana", "ID_Perfume": "P1",
+         "Estado": "Entregado", "Agradecido": "Enviado", "fila_sheet": 4},
+        # Beto: 1 sola compra → nuevo
+        {"ID_Compra": "V003", "Celular": "922222222", "Comprador": "Beto", "ID_Perfume": "P1",
+         "Estado": "Entregado", "Agradecido": "Pendiente", "fila_sheet": 5},
+    ])
+    monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: df)
+    r = ventas_route.listar_por_agradecer(repo=None)
+    por_fila = {v["fila_sheet"]: v["compras_cliente"] for v in r}
+    assert por_fila == {2: 2, 3: 2, 5: 1}

@@ -94,6 +94,7 @@ class VentaResponse(BaseModel):
     fila_sheet: Optional[int] = None
     alias: Optional[str] = None
     agradecido: Optional[str] = None
+    compras_cliente: Optional[int] = None  # solo en GET /por-agradecer
 
     @field_validator("id_compra", "celular", "id_perfume", "comprador", mode="before")
     @classmethod

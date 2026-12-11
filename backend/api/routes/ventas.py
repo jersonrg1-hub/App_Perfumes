@@ -165,7 +165,19 @@ def listar_por_agradecer(repo: SheetsRepository = Depends(get_repo)):
     mask = (df["Estado"] == "Entregado") & (
         df["Agradecido"].astype(str).str.strip() == "Pendiente"
     )
-    return df_to_json_list(df[mask], snake=True)
+    res = df[mask].copy()
+    if res.empty:
+        return []
+
+    # Compras distintas (ID_Compra) del cliente en todo el historial no anulado
+    # (fetch_sales ya excluye anuladas) — Flutter usa >1 para el mensaje de
+    # "qué alegría tenerte de vuelta".
+    if "Celular" in df.columns:
+        compras = df.groupby(df["Celular"].astype(str))["ID_Compra"].nunique()
+        res["Compras_Cliente"] = (
+            res["Celular"].astype(str).map(compras).fillna(1).astype(int)
+        )
+    return df_to_json_list(res, snake=True)
 
 
 @router.get(

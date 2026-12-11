@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
 import 'package:perfuteca/features/cotizaciones/screens/nueva_cotizacion_screen.dart';
+import 'package:perfuteca/features/ventas/providers/cotizaciones_hoy_provider.dart';
 import 'package:perfuteca/features/ventas/screens/cotizaciones_hoy_screen.dart';
 import 'package:perfuteca/features/ventas/screens/pendientes_screen.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
@@ -45,6 +46,7 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
     setState(() => _refreshing = true);
     ref.invalidate(pendientesProvider);
     ref.invalidate(cotizacionesHoyProvider);
+    ref.invalidate(cotizacionesDelDiaProvider);
     var ok = true;
     try {
       final catalogoNotifier = ref.read(catalogoProvider.notifier);

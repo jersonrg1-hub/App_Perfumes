@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
 import 'package:perfuteca/features/cotizaciones/providers/nueva_cotizacion_provider.dart';
-import 'package:perfuteca/features/ventas/screens/cotizaciones_hoy_screen.dart';
+import 'package:perfuteca/features/ventas/providers/cotizaciones_hoy_provider.dart';
 import 'package:perfuteca/features/ventas/widgets/item_cesta_card.dart';
 import 'package:perfuteca/models/perfume.dart';
 import 'package:perfuteca/models/venta.dart';
@@ -781,6 +781,12 @@ class _Paso2State extends ConsumerState<_Paso2> {
                           onAgregar: (ml) {
                             HapticFeedback.lightImpact();
                             notifier.agregarItem(p, ml);
+                            // Limpia el buscador para tipear el siguiente
+                            // perfume sin borrar a mano.
+                            if (_filtro.isNotEmpty) {
+                              _searchCtrl.clear();
+                              setState(() => _filtro = '');
+                            }
                             ScaffoldMessenger.of(context)
                               ..hideCurrentSnackBar()
                               ..showSnackBar(SnackBar(

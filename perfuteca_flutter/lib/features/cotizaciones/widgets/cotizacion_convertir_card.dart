@@ -17,7 +17,7 @@ import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
-import 'package:perfuteca/features/ventas/screens/cotizaciones_hoy_screen.dart'
+import 'package:perfuteca/features/ventas/providers/cotizaciones_hoy_provider.dart'
     show cotizacionesHoyProvider;
 import 'package:perfuteca/features/estadisticas/screens/cotizaciones_tab.dart'
     show cotizaciones14dProvider;

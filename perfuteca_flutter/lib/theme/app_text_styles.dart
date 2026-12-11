@@ -72,6 +72,20 @@ abstract class AppTextStyles {
     letterSpacing: 0.5,
   );
 
+  /// Número destacado de una tarjeta de métrica (contadores).
+  static const metricValue = TextStyle(
+    fontSize:   20,
+    fontWeight: FontWeight.w800,
+    color:      AppColors.textPrimary,
+  );
+
+  /// Número principal de un resumen (monto del día).
+  static const metricValueLg = TextStyle(
+    fontSize:   26,
+    fontWeight: FontWeight.w800,
+    color:      AppColors.primaryDark,
+  );
+
   static const button = TextStyle(
     fontSize:      14,
     fontWeight:    FontWeight.w600,

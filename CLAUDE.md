@@ -1,128 +1,60 @@
-# CLAUDE.md — Perfuteca Backend
+# CLAUDE.md
 
-## Qué es este proyecto
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Backend FastAPI para **Perfuteca**, app de gestión de una perfumería.
-Consume datos de Google Sheets via `gspread`. Frontend: Flutter (en `perfuteca_flutter/`).
+## Qué es este repo
 
-## Arquitectura
+Monorepo de **Perfuteca**, app de gestión de una perfumería (venta al detalle por ml, cotizaciones, stock, estadísticas). Uso interno de una sola usuaria — contexto de producto completo en [PRODUCT.md](PRODUCT.md).
 
-```
-pythonProject/
-├── backend/
-│   ├── core/config.py              # Constantes, TZ Peru, helpers de formato
-│   ├── models/schemas.py           # TypedDicts: ItemCesta, DatosCliente
-│   ├── repositories/
-│   │   └── sheets_repository.py   # SheetsRepository — toda la lógica gspread
-│   ├── services/
-│   │   ├── venta_service.py        # filtrar_catalogo, construir_item, validar_paso_cliente
-│   │   ├── costos_service.py       # costo_total_item, MERMA_PCT, calcular_costo_ventas_df
-│   │   ├── auth_service.py         # verificar_contrasena, segundos_restantes
-│   │   ├── whatsapp_service.py     # generar_url_whatsapp()
-│   │   └── pdf_service.py          # exportar_pdf_ventas_*()
-│   ├── utils/
-│   │   ├── validators.py           # validar_dataframe(), validar_celular()
-│   │   └── formatters.py           # stock_badge_html, notas_pills_html, construir_catalogo_dict
-│   └── api/
-│       ├── main.py                 # FastAPI app, CORS, logging middleware, lifespan
-│       ├── dependencies.py         # Singleton repo, TTLCache, auth X-API-Key, df_to_json
-│       ├── models.py               # Pydantic: VentaRequest, CotizacionRequest, etc.
-│       └── routes/
-│           ├── catalogo.py         # GET /api/v1/catalogo/ — PÚBLICO
-│           ├── ventas.py           # GET/POST/PUT /api/v1/ventas/ — X-API-Key
-│           ├── cotizaciones.py     # GET/POST/PUT /api/v1/cotizaciones/ — X-API-Key
-│           └── estadisticas.py     # GET /api/v1/estadisticas/ — X-API-Key
-├── imagenes/                        # Fotos de perfumes por marca
-├── render.yaml                      # Config deploy Render
-├── DEPLOY_RENDER.md                 # Pasos de deploy con troubleshooting
-└── requirements.txt
-```
-
-## Regla fundamental
-
-`backend/` es Python puro — sin `streamlit`, sin `st.*`. Todo importable desde FastAPI directamente.
-
-## Google Sheets
-
-Spreadsheet: **"PERFUMES PYTHON"**
-
-| Hoja | Propósito |
-|---|---|
-| `Catalogo` | `Marca`, `Nombre`, `ID_Perfume`, `Precio_2ml`, `Precio_5ml`, `Precio_10ml`, `Stock_ml` |
-| `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado` |
-| `Cotizaciones` | `ID_Cotizacion`, `Fecha`, `Celular`, `Items`, `Total`, `Estado` |
-
-## Auth API
-
-Endpoints protegidos requieren header `X-API-Key: <valor>`.
-Catálogo es público (sin key).
-
-## Variables de entorno
-
-- `GCP_SERVICE_ACCOUNT` — JSON completo de credenciales Google
-- `API_KEY` — clave para endpoints protegidos
-- `CORS_ORIGINS` — default `*`
-
-## Deploy Render
+Dos proyectos independientes, cada uno con su propio `CLAUDE.md` — léelo antes de tocar código en esa carpeta:
 
 ```
-Start Command: uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT --workers 1
+.
+├── pythonProject/        # Backend FastAPI — ver pythonProject/CLAUDE.md
+│   └── backend/           # Python puro, sin streamlit/st.*
+├── perfuteca_flutter/    # App Flutter (Android) — ver perfuteca_flutter/CLAUDE.md
+├── ARCHITECTURE.md        # Detalle estructura de carpetas + caché/escala del backend
+└── PRODUCT.md             # Producto, marca, tono, principios de diseño
 ```
 
-## Constantes clave (`backend/core/config.py`)
+El backend consume Google Sheets (`gspread`, spreadsheet **"PERFUMES PYTHON"**) y expone una API REST con auth `X-API-Key`; el Flutter es el único cliente de esa API. No dupliques aquí el detalle de endpoints, caché o widgets — vive en los CLAUDE.md de cada subcarpeta.
 
-```python
-METODOS_PAGO  = ["Yape", "Plin", "Transferencia", "Tarjeta"]
-TIPOS_ENVIO   = ["Shalom", "Motorizado"]
-ML_OPCIONES          = [2, 5, 10]          # derivado de PRECIOS_COLUMNAS
-ML_BASE_DISPENSACION = {2: 2.2, 5: 5.1}    # ml reales dispensados pre-merma (2ml→2.2ml, 5ml→5.1ml)
-STOCK_CRITICO = 10   # ml — badge rojo
-STOCK_BAJO    = 20   # ml — badge amarillo
-TZ_PERU = pytz.timezone("America/Lima")
+## Comandos comunes
+
+**Backend** (desde `pythonProject/`):
+
+```powershell
+# activar venv (Windows)
+.venv_n\Scripts\activate
+
+# correr API en local (reload)
+uvicorn backend.api.main:app --reload --port 8000
+
+# tests
+pytest
+pytest tests/test_cotizacion_descuento.py         # un archivo
+pytest tests/test_cotizacion_descuento.py -k nombre_test   # un test
 ```
 
-## Estado de campos
+Tareas equivalentes ya definidas en `.vscode/tasks.json` ("Run FastAPI server", "Run tests (pytest)").
 
-- `Estado` ventas: `"Pendiente"` | `"Entregado"` | `"Anulado"` (anulados se filtran al cargar)
-- `Estado` cotizaciones: `"Enviado"` | `"Confirmado"` | `"Anulado"` | `"Aceptada"`
-- IDs compra: `V001`, `V002`...  — IDs cotización: `C001`, `C002`...
+**Flutter** (desde `perfuteca_flutter/`):
 
-## Endpoints completos
-
-| Método | Ruta | Auth | Descripción |
-|---|---|---|---|
-| GET | `/health` | NO | Health check con versión y timestamp |
-| GET | `/api/v1/config` | NO | Opciones app: ml_opciones, metodos_pago, tipos_envio, stock |
-| GET | `/api/v1/catalogo/` | NO | Catálogo paginado con image_url |
-| GET | `/api/v1/ventas/` | X-API-Key | Lista ventas paginada (limit/offset/estado) |
-| GET | `/api/v1/ventas/pendientes` | X-API-Key | Solo ventas con Estado=Pendiente |
-| GET | `/api/v1/ventas/cliente/{celular}` | X-API-Key | Historial + datos cliente para autocompletar |
-| POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |
-| PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET) |
-| GET | `/api/v1/cotizaciones/` | X-API-Key | Lista cotizaciones paginada |
-| GET | `/api/v1/cotizaciones/cliente/{celular}` | X-API-Key | Cotizaciones de un cliente |
-| POST | `/api/v1/cotizaciones/` | X-API-Key | Guardar cotización |
-| PUT | `/api/v1/cotizaciones/{id}` | X-API-Key | Cambiar estado cotización |
-| GET | `/api/v1/estadisticas/resumen` | X-API-Key | Métricas pre-agregadas (hoy, mes, semana, top perfumes) |
-
-## Cache
-
-- Catálogo: TTL 30 min (`dependencies.py`)
-- Ventas: TTL 5 min (300 s) — invalida inmediato al POST/PUT venta via app
-- Cotizaciones: TTL 5 min (300 s) — invalida inmediato al POST/PUT cotización via app; PUT usa `repo.fetch_quotes()` fresco para fila_sheet exacto
-- Stats (`estadisticas.py`): TTL 5 min — caché local propio, invalida junto con ventas
+```powershell
+flutter pub get
+flutter run                                        # dispositivo conectado
+flutter test                                        # todos los tests
+flutter test test/nueva_cotizacion_descuento_test.dart   # un archivo
+dart run build_runner build --delete-conflicting-outputs # regenerar *.freezed.dart / *.g.dart tras tocar models/providers anotados
+flutter build apk --release                         # APK en build/app/outputs/flutter-apk/
+```
 
 ## Repositorio git
 
 - Remote: `https://github.com/jersonrg1-hub/App_Perfumes.git`
 - Branch principal: `main`
-- Operar siempre desde `pythonProject/`
+- Un solo repo git en la raíz — abarca `pythonProject/` y `perfuteca_flutter/` (commits mezclan ambos, prefijo `feat(flutter)`/`fix(flutter)` etc. quando aplica solo al frontend).
 
-## Stack
+## Deploy
 
-- **Backend**: FastAPI + uvicorn
-- **Datos**: Google Sheets via gspread + google-auth
-- **PDF**: fpdf2
-- **Fechas/TZ**: pytz (`America/Lima`)
-- **Retry**: tenacity
-- **Frontend**: Flutter (`perfuteca_flutter/`)
+Backend en Render — pasos y troubleshooting completos en [pythonProject/DEPLOY_RENDER.md](pythonProject/DEPLOY_RENDER.md). Start command: `uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT --workers 1`.

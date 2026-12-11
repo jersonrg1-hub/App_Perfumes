@@ -87,3 +87,78 @@ def test_anulado_no_toca_agradecido():
 
     cambios = repo.update_sales_multi_batch.call_args[0][0]
     assert cambios == [(10, {COL_ESTADO_NUM: "Anulado"})]
+
+
+def _df_ventas():
+    base = {"Comprador": "Ana", "Celular": "987654321", "ID_Perfume": "P1"}
+    return pd.DataFrame([
+        {**base, "ID_Compra": "V001", "Estado": "Entregado", "Agradecido": "Pendiente", "fila_sheet": 2},
+        {**base, "ID_Compra": "V001", "Estado": "Entregado", "Agradecido": "Pendiente", "fila_sheet": 3},
+        {**base, "ID_Compra": "V002", "Estado": "Entregado", "Agradecido": "", "fila_sheet": 4},
+        {**base, "ID_Compra": "V003", "Estado": "Entregado", "Agradecido": "Enviado", "fila_sheet": 5},
+        {**base, "ID_Compra": "V004", "Estado": "Entregado", "Agradecido": "Omitido", "fila_sheet": 6},
+        {**base, "ID_Compra": "V005", "Estado": "Pendiente", "Agradecido": "", "fila_sheet": 7},
+    ])
+
+
+def test_por_agradecer_solo_entregados_con_agradecido_pendiente(monkeypatch):
+    monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: _df_ventas())
+    r = ventas_route.listar_por_agradecer(repo=None)
+    assert [v["fila_sheet"] for v in r] == [2, 3]
+    assert all(v["agradecido"] == "Pendiente" for v in r)
+
+
+def test_por_agradecer_sin_columna_devuelve_vacio(monkeypatch):
+    df = _df_ventas().drop(columns=["Agradecido"])
+    monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: df)
+    assert ventas_route.listar_por_agradecer(repo=None) == []
+
+
+def test_por_agradecer_df_vacio(monkeypatch):
+    monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: pd.DataFrame())
+    assert ventas_route.listar_por_agradecer(repo=None) == []
+
+
+def test_venta_response_acepta_agradecido():
+    from backend.api.models import VentaResponse
+    v = VentaResponse(
+        id_compra="V001", comprador="Ana", celular="987654321",
+        id_perfume="P1", agradecido="Pendiente",
+    )
+    assert v.agradecido == "Pendiente"
+
+
+from backend.api.models import AgradecimientoUpdate
+
+
+@pytest.mark.parametrize("valor", ["Enviado", "Omitido", "Pendiente"])
+def test_agradecimiento_escribe_valor_en_todas_las_filas(valor):
+    repo = MagicMock()
+    body = AgradecimientoUpdate(valor=valor, filas_sheet=[10, 11])
+    with patch.object(ventas_route, "invalidar_cache_ventas") as inval:
+        r = ventas_route.actualizar_agradecimiento("V001", body, repo=repo)
+
+    assert repo.update_sales_multi_batch.call_args[0][0] == [
+        (10, {COL_AGRADECIDO_NUM: valor}),
+        (11, {COL_AGRADECIDO_NUM: valor}),
+    ]
+    inval.assert_called_once()
+    assert r == {"id_venta": "V001", "agradecido": valor}
+
+
+def test_agradecimiento_valor_invalido_422():
+    repo = MagicMock()
+    body = AgradecimientoUpdate(valor="Quizas", filas_sheet=[10])
+    with pytest.raises(HTTPException) as exc:
+        ventas_route.actualizar_agradecimiento("V001", body, repo=repo)
+    assert exc.value.status_code == 422
+    repo.update_sales_multi_batch.assert_not_called()
+
+
+def test_agradecimiento_error_sheets_500():
+    repo = MagicMock()
+    repo.update_sales_multi_batch.side_effect = RuntimeError("sheets caido")
+    body = AgradecimientoUpdate(valor="Enviado", filas_sheet=[10])
+    with pytest.raises(HTTPException) as exc:
+        ventas_route.actualizar_agradecimiento("V001", body, repo=repo)
+    assert exc.value.status_code == 500

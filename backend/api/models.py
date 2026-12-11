@@ -93,6 +93,7 @@ class VentaResponse(BaseModel):
     estado: Optional[str] = None
     fila_sheet: Optional[int] = None
     alias: Optional[str] = None
+    agradecido: Optional[str] = None
 
     @field_validator("id_compra", "celular", "id_perfume", "comprador", mode="before")
     @classmethod
@@ -210,6 +211,14 @@ class VentaRegistrada(BaseModel):
 class EstadoVentaUpdate(BaseModel):
     """Body para PUT /ventas/{id}/estado."""
     nuevo_estado: str = Field(..., description="Pendiente | Entregado | Anulado")
+    filas_sheet: list[int] = Field(
+        ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
+    )
+
+
+class AgradecimientoUpdate(BaseModel):
+    """Body para PUT /ventas/{id}/agradecimiento."""
+    valor: str = Field(..., description="Enviado | Omitido | Pendiente (deshacer)")
     filas_sheet: list[int] = Field(
         ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
     )

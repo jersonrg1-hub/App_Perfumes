@@ -40,6 +40,7 @@ from backend.api.models import (
     VentaRegistrada,
     VentaResponse,
     EstadoVentaUpdate,
+    AgradecimientoUpdate,
     ClientePrevioResponse,
     Paginated,
 )
@@ -51,6 +52,7 @@ router = APIRouter(dependencies=[Depends(verify_api_key)])
 logger = logging.getLogger("perfuteca.api")
 
 _ESTADOS_VALIDOS   = {"Pendiente", "Entregado", "Anulado"}
+_AGRADECIMIENTO_VALIDOS = {"Pendiente", "Enviado", "Omitido"}
 _anulacion_lock     = threading.Lock()   # serializa check-update en anulaciones concurrentes
 _conversion_lock    = threading.Lock()   # serializa check-y-crea al convertir cotización en venta
 
@@ -139,6 +141,31 @@ def listar_pendientes(repo: SheetsRepository = Depends(get_repo)):
         return []
 
     return df_to_json_list(df[df["Estado"] == "Pendiente"], snake=True)
+
+
+@router.get(
+    "/por-agradecer",
+    response_model=list[VentaResponse],
+    summary="Ventas entregadas pendientes de agradecimiento",
+)
+def listar_por_agradecer(repo: SheetsRepository = Depends(get_repo)):
+    """
+    Ventas con Estado='Entregado' y Agradecido='Pendiente'.
+    Para Flutter: pestaña "Agradecer". Ventas históricas tienen Agradecido
+    vacío y nunca aparecen. Sin la columna en la hoja → [].
+    """
+    try:
+        df = get_ventas_cached(repo)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
+
+    if df.empty or "Estado" not in df.columns or "Agradecido" not in df.columns:
+        return []
+
+    mask = (df["Estado"] == "Entregado") & (
+        df["Agradecido"].astype(str).str.strip() == "Pendiente"
+    )
+    return df_to_json_list(df[mask], snake=True)
 
 
 @router.get(
@@ -361,3 +388,33 @@ def actualizar_estado_venta(
             logger.error(f"[anular_venta/restock] {type(e).__name__}: {e}")
 
     return {"id_venta": id_venta, "estado": body.nuevo_estado}
+
+
+@router.put(
+    "/{id_venta}/agradecimiento",
+    summary="Marcar agradecimiento de una venta entregada",
+)
+def actualizar_agradecimiento(
+    id_venta: str,
+    body: AgradecimientoUpdate,
+    repo: SheetsRepository = Depends(get_repo),
+):
+    """
+    Escribe Agradecido (Enviado / Omitido / Pendiente para deshacer) en todas
+    las filas de la orden, en 1 escritura batch. No toca Estado ni stock, así
+    que no invalida stats/clientes — solo el cache de ventas.
+    """
+    if body.valor not in _AGRADECIMIENTO_VALIDOS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Valor invalido. Validos: {sorted(_AGRADECIMIENTO_VALIDOS)}",
+        )
+    try:
+        repo.update_sales_multi_batch([
+            (fila, {COL_AGRADECIDO_NUM: body.valor}) for fila in body.filas_sheet
+        ])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error al actualizar agradecimiento: {e}")
+
+    invalidar_cache_ventas()
+    return {"id_venta": id_venta, "agradecido": body.valor}

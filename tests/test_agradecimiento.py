@@ -46,3 +46,44 @@ def test_register_complete_sale_escribe_agradecido_vacio():
     filas = ws.append_rows.call_args[0][0]
     assert len(filas[0]) == len(COLUMNAS_VENTAS)
     assert filas[0][13] == ""
+
+
+from backend.api.models import EstadoVentaUpdate
+from backend.api.routes import ventas as ventas_route
+
+
+def _sin_caches():
+    return (
+        patch.object(ventas_route, "invalidar_cache_ventas"),
+        patch.object(ventas_route, "invalidar_cache_catalogo"),
+        patch.object(ventas_route._estadisticas_mod, "_invalidar_cache_stats"),
+        patch.object(ventas_route._estadisticas_mod, "_invalidar_cache_clientes"),
+    )
+
+
+def test_entregado_escribe_estado_y_agradecido_pendiente():
+    repo = MagicMock()
+    body = EstadoVentaUpdate(nuevo_estado="Entregado", filas_sheet=[10, 11])
+    a, b, c, d = _sin_caches()
+    with a, b, c, d:
+        ventas_route.actualizar_estado_venta("V001", body, repo=repo)
+
+    cambios = repo.update_sales_multi_batch.call_args[0][0]
+    assert cambios == [
+        (10, {COL_ESTADO_NUM: "Entregado", COL_AGRADECIDO_NUM: "Pendiente"}),
+        (11, {COL_ESTADO_NUM: "Entregado", COL_AGRADECIDO_NUM: "Pendiente"}),
+    ]
+
+
+def test_anulado_no_toca_agradecido():
+    repo = MagicMock()
+    repo.get_sale_rows_batch.return_value = {
+        10: {"ID_Perfume": "P001", "Ml_Vendido": "100", "Estado": "Pendiente"},
+    }
+    body = EstadoVentaUpdate(nuevo_estado="Anulado", filas_sheet=[10])
+    a, b, c, d = _sin_caches()
+    with a, b, c, d:
+        ventas_route.actualizar_estado_venta("V001", body, repo=repo)
+
+    cambios = repo.update_sales_multi_batch.call_args[0][0]
+    assert cambios == [(10, {COL_ESTADO_NUM: "Anulado"})]

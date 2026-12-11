@@ -45,7 +45,7 @@ from backend.api.models import (
 )
 from backend.repositories.sheets_repository import SheetsRepository, StockUpdateError
 from backend.services.costos_service import MERMA_PCT
-from backend.core.config import COL_ESTADO_NUM, COL_ESTADO_COT, es_decant
+from backend.core.config import COL_AGRADECIDO_NUM, COL_ESTADO_NUM, COL_ESTADO_COT, es_decant
 
 router = APIRouter(dependencies=[Depends(verify_api_key)])
 logger = logging.getLogger("perfuteca.api")
@@ -327,10 +327,15 @@ def actualizar_estado_venta(
                 if f.get("ID_Perfume") and f.get("Ml_Vendido") and es_decant(f["Ml_Vendido"])
             ]
     else:
+        cambios: dict[int, str] = {COL_ESTADO_NUM: body.nuevo_estado}
+        if body.nuevo_estado == "Entregado":
+            # Entra a la cola de "Agradecer" en la misma escritura batch —
+            # sin round-trip extra a Sheets. Estado sigue "Entregado", así que
+            # estadísticas/ingresos no cambian.
+            cambios[COL_AGRADECIDO_NUM] = "Pendiente"
         try:
             repo.update_sales_multi_batch([
-                (fila, {COL_ESTADO_NUM: body.nuevo_estado})
-                for fila in body.filas_sheet
+                (fila, dict(cambios)) for fila in body.filas_sheet
             ])
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Error al actualizar estado: {e}")

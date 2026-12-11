@@ -48,6 +48,8 @@ mixin _$VentaResponse {
   String? get estado => throw _privateConstructorUsedError;
   @JsonKey(fromJson: _toStrNullable)
   String? get alias => throw _privateConstructorUsedError;
+  @JsonKey(fromJson: _toStrNullable)
+  String? get agradecido => throw _privateConstructorUsedError;
 
   /// Serializes this VentaResponse to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
@@ -81,7 +83,8 @@ abstract class $VentaResponseCopyWith<$Res> {
       @JsonKey(fromJson: _toStrNullable) String? direccion,
       @JsonKey(fromJson: _toStrNullable) String? distrito,
       @JsonKey(fromJson: _toStrNullable) String? estado,
-      @JsonKey(fromJson: _toStrNullable) String? alias});
+      @JsonKey(fromJson: _toStrNullable) String? alias,
+      @JsonKey(fromJson: _toStrNullable) String? agradecido});
 }
 
 /// @nodoc
@@ -113,6 +116,7 @@ class _$VentaResponseCopyWithImpl<$Res, $Val extends VentaResponse>
     Object? distrito = freezed,
     Object? estado = freezed,
     Object? alias = freezed,
+    Object? agradecido = freezed,
   }) {
     return _then(_value.copyWith(
       idCompra: null == idCompra
@@ -171,6 +175,10 @@ class _$VentaResponseCopyWithImpl<$Res, $Val extends VentaResponse>
           ? _value.alias
           : alias // ignore: cast_nullable_to_non_nullable
               as String?,
+      agradecido: freezed == agradecido
+          ? _value.agradecido
+          : agradecido // ignore: cast_nullable_to_non_nullable
+              as String?,
     ) as $Val);
   }
 }
@@ -199,7 +207,8 @@ abstract class _$$VentaResponseImplCopyWith<$Res>
       @JsonKey(fromJson: _toStrNullable) String? direccion,
       @JsonKey(fromJson: _toStrNullable) String? distrito,
       @JsonKey(fromJson: _toStrNullable) String? estado,
-      @JsonKey(fromJson: _toStrNullable) String? alias});
+      @JsonKey(fromJson: _toStrNullable) String? alias,
+      @JsonKey(fromJson: _toStrNullable) String? agradecido});
 }
 
 /// @nodoc
@@ -229,6 +238,7 @@ class __$$VentaResponseImplCopyWithImpl<$Res>
     Object? distrito = freezed,
     Object? estado = freezed,
     Object? alias = freezed,
+    Object? agradecido = freezed,
   }) {
     return _then(_$VentaResponseImpl(
       idCompra: null == idCompra
@@ -287,6 +297,10 @@ class __$$VentaResponseImplCopyWithImpl<$Res>
           ? _value.alias
           : alias // ignore: cast_nullable_to_non_nullable
               as String?,
+      agradecido: freezed == agradecido
+          ? _value.agradecido
+          : agradecido // ignore: cast_nullable_to_non_nullable
+              as String?,
     ));
   }
 }
@@ -309,7 +323,8 @@ class _$VentaResponseImpl implements _VentaResponse {
       @JsonKey(fromJson: _toStrNullable) this.direccion,
       @JsonKey(fromJson: _toStrNullable) this.distrito,
       @JsonKey(fromJson: _toStrNullable) this.estado,
-      @JsonKey(fromJson: _toStrNullable) this.alias});
+      @JsonKey(fromJson: _toStrNullable) this.alias,
+      @JsonKey(fromJson: _toStrNullable) this.agradecido});
 
   factory _$VentaResponseImpl.fromJson(Map<String, dynamic> json) =>
       _$$VentaResponseImplFromJson(json);
@@ -356,10 +371,13 @@ class _$VentaResponseImpl implements _VentaResponse {
   @override
   @JsonKey(fromJson: _toStrNullable)
   final String? alias;
+  @override
+  @JsonKey(fromJson: _toStrNullable)
+  final String? agradecido;
 
   @override
   String toString() {
-    return 'VentaResponse(idCompra: $idCompra, filaSheet: $filaSheet, fecha: $fecha, comprador: $comprador, celular: $celular, idPerfume: $idPerfume, mlVendido: $mlVendido, precioCobrado: $precioCobrado, metodoPago: $metodoPago, tipoEnvio: $tipoEnvio, direccion: $direccion, distrito: $distrito, estado: $estado, alias: $alias)';
+    return 'VentaResponse(idCompra: $idCompra, filaSheet: $filaSheet, fecha: $fecha, comprador: $comprador, celular: $celular, idPerfume: $idPerfume, mlVendido: $mlVendido, precioCobrado: $precioCobrado, metodoPago: $metodoPago, tipoEnvio: $tipoEnvio, direccion: $direccion, distrito: $distrito, estado: $estado, alias: $alias, agradecido: $agradecido)';
   }
 
   @override
@@ -390,7 +408,9 @@ class _$VentaResponseImpl implements _VentaResponse {
             (identical(other.distrito, distrito) ||
                 other.distrito == distrito) &&
             (identical(other.estado, estado) || other.estado == estado) &&
-            (identical(other.alias, alias) || other.alias == alias));
+            (identical(other.alias, alias) || other.alias == alias) &&
+            (identical(other.agradecido, agradecido) ||
+                other.agradecido == agradecido));
   }
 
   @JsonKey(includeFromJson: false, includeToJson: false)
@@ -410,7 +430,8 @@ class _$VentaResponseImpl implements _VentaResponse {
       direccion,
       distrito,
       estado,
-      alias);
+      alias,
+      agradecido);
 
   /// Create a copy of VentaResponse
   /// with the given fields replaced by the non-null parameter values.
@@ -448,8 +469,9 @@ abstract class _VentaResponse implements VentaResponse {
       @JsonKey(fromJson: _toStrNullable) final String? direccion,
       @JsonKey(fromJson: _toStrNullable) final String? distrito,
       @JsonKey(fromJson: _toStrNullable) final String? estado,
+      @JsonKey(fromJson: _toStrNullable) final String? alias,
       @JsonKey(fromJson: _toStrNullable)
-      final String? alias}) = _$VentaResponseImpl;
+      final String? agradecido}) = _$VentaResponseImpl;
 
   factory _VentaResponse.fromJson(Map<String, dynamic> json) =
       _$VentaResponseImpl.fromJson;
@@ -496,6 +518,9 @@ abstract class _VentaResponse implements VentaResponse {
   @override
   @JsonKey(fromJson: _toStrNullable)
   String? get alias;
+  @override
+  @JsonKey(fromJson: _toStrNullable)
+  String? get agradecido;
 
   /// Create a copy of VentaResponse
   /// with the given fields replaced by the non-null parameter values.

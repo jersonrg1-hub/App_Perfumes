@@ -9,6 +9,7 @@ abstract class ApiConstants {
   static const String estadisticasClientes  = '/api/v1/estadisticas/clientes';
   static const String estadisticasHistorico = '/api/v1/estadisticas/historico';
   static const String ventasPendientes     = '/api/v1/ventas/pendientes';
+  static const String ventasPorAgradecer   = '/api/v1/ventas/por-agradecer';
   static const String config               = '/api/v1/config';
   static const String health        = '/health';
 
@@ -24,4 +25,6 @@ abstract class ApiConstants {
       '/api/v1/cotizaciones/${Uri.encodeComponent(idCotizacion)}';
   static String ventaEstado(String idVenta) =>
       '/api/v1/ventas/${Uri.encodeComponent(idVenta)}/estado';
+  static String ventaAgradecimiento(String idVenta) =>
+      '/api/v1/ventas/${Uri.encodeComponent(idVenta)}/agradecimiento';
 }

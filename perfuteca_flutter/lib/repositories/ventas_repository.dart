@@ -73,6 +73,23 @@ class VentasRepository {
     }
   }
 
+  // Por agradecer: siempre frescos — sin caché (igual que pendientes)
+  Future<List<VentaResponse>> getPorAgradecer() async {
+    try {
+      final res = await _dio.get<List<dynamic>>(
+        ApiConstants.ventasPorAgradecer,
+        options: _cache.noCache,
+      );
+      return res.data!
+          .map((e) => VentaResponse.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    } catch (_) {
+      throw const ParseException();
+    }
+  }
+
   Future<ClientePrevio?> getClientePrevio(String celular) async {
     try {
       final res = await _dio.get<Map<String, dynamic>>(
@@ -152,6 +169,22 @@ class VentasRepository {
       await _dio.put<dynamic>(
         ApiConstants.ventaEstado(idVenta),
         data: {'nuevo_estado': nuevoEstado, 'filas_sheet': filasSheet},
+      );
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+
+  /// valor: 'Enviado' | 'Omitido' | 'Pendiente' (deshacer).
+  Future<void> marcarAgradecimiento({
+    required String idVenta,
+    required String valor,
+    required List<int> filasSheet,
+  }) async {
+    try {
+      await _dio.put<dynamic>(
+        ApiConstants.ventaAgradecimiento(idVenta),
+        data: {'valor': valor, 'filas_sheet': filasSheet},
       );
     } on DioException catch (e) {
       throw mapDioError(e);

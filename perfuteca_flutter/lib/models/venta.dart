@@ -36,6 +36,7 @@ class VentaResponse with _$VentaResponse {
     @JsonKey(                        fromJson: _toStrNullable)                 String? distrito,
     @JsonKey(                        fromJson: _toStrNullable)                 String? estado,
     @JsonKey(                        fromJson: _toStrNullable)                 String? alias,
+    @JsonKey(                        fromJson: _toStrNullable)                 String? agradecido,
   }) = _VentaResponse;
 
   factory VentaResponse.fromJson(Map<String, dynamic> json) =>

@@ -112,6 +112,46 @@ final pendientesProvider = FutureProvider<List<VentaResponse>>((ref) {
   return ref.watch(ventasRepositoryProvider).getPendientes();
 });
 
+// ── Ventas por agradecer ──────────────────────────────────────────────────────
+
+final porAgradecerProvider = FutureProvider<List<VentaResponse>>((ref) {
+  return ref.watch(ventasRepositoryProvider).getPorAgradecer();
+});
+
+/// IDs de órdenes ocultadas optimistamente en "Agradecer" (enviadas/omitidas)
+/// antes de que el API confirme. Público porque también lo lee el badge de
+/// la pestaña en ventas_screen.
+final agradecimientoRemovidosProvider =
+    StateProvider<Set<String>>((ref) => const {});
+
+class AgradecimientoNotifier extends Notifier<void> {
+  @override
+  void build() {}
+
+  /// Retorna true si el API confirmó. No invalida porAgradecerProvider: la
+  /// tarjeta ya se ocultó vía agradecimientoRemovidosProvider, refetchear
+  /// solo agregaría un parpadeo.
+  Future<bool> marcar({
+    required String idVenta,
+    required String valor,
+    required List<int> filasSheet,
+  }) async {
+    try {
+      await ref.read(ventasRepositoryProvider).marcarAgradecimiento(
+            idVenta: idVenta,
+            valor: valor,
+            filasSheet: filasSheet,
+          );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+final agradecimientoProvider =
+    NotifierProvider<AgradecimientoNotifier, void>(AgradecimientoNotifier.new);
+
 // ── Actualizar estado de venta ────────────────────────────────────────────────
 
 class EstadoVentaNotifier extends AsyncNotifier<void> {
@@ -132,6 +172,7 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
       );
       // Invalida cache para refrescar listas
       ref.invalidate(pendientesProvider);
+      ref.invalidate(porAgradecerProvider);
       ref.invalidate(historialProvider);
       ref.invalidate(resumenBackendProvider);
       ref.invalidate(ventasDelDiaProvider);

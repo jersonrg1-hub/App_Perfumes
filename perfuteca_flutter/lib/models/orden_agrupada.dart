@@ -40,6 +40,7 @@ class OrdenAgrupada {
   String? get metodoPago => items.first.metodoPago;
   String? get fecha => items.first.fecha;
   String? get estado => items.first.estado;
+  String? get alias => items.first.alias;
 
   double get total => items.fold(0.0, (s, i) => s + (i.precioCobrado ?? 0));
   List<int> get filas => items.map((i) => i.filaSheet).toList();

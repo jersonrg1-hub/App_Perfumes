@@ -44,7 +44,7 @@ Spreadsheet: **"PERFUMES PYTHON"**
 | Hoja | Propósito |
 |---|---|
 | `Catalogo` | `Marca`, `Nombre`, `ID_Perfume`, `Precio_2ml`, `Precio_5ml`, `Precio_10ml`, `Stock_ml` |
-| `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado` |
+| `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado`, `alias`, `Agradecido` |
 | `Cotizaciones` | `ID_Cotizacion`, `Fecha`, `Celular`, `Items`, `Total`, `Estado` |
 
 ## Auth API
@@ -80,6 +80,7 @@ TZ_PERU = pytz.timezone("America/Lima")
 ## Estado de campos
 
 - `Estado` ventas: `"Pendiente"` | `"Entregado"` | `"Anulado"` (anulados se filtran al cargar)
+- `Agradecido` ventas: `""` (histórico) | `"Pendiente"` (al marcar Entregado) | `"Enviado"` | `"Omitido"` — no afecta Estado ni stats
 - `Estado` cotizaciones: `"Enviado"` | `"Confirmado"` | `"Anulado"` | `"Aceptada"`
 - IDs compra: `V001`, `V002`...  — IDs cotización: `C001`, `C002`...
 
@@ -96,9 +97,11 @@ TZ_PERU = pytz.timezone("America/Lima")
 | PUT | `/api/v1/catalogo/{id}/stock` | X-API-Key | Ajustar Stock_ml (ml_delta +agrega/-quita, clamp a 0) |
 | GET | `/api/v1/ventas/` | X-API-Key | Lista ventas paginada (limit/offset/estado/fecha YYYY-MM-DD) |
 | GET | `/api/v1/ventas/pendientes` | X-API-Key | Solo ventas con Estado=Pendiente |
+| GET | `/api/v1/ventas/por-agradecer` | X-API-Key | Entregadas con Agradecido=Pendiente |
 | GET | `/api/v1/ventas/cliente/{celular}` | X-API-Key | Historial + datos cliente para autocompletar |
 | POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |
-| PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET) |
+| PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente |
+| PUT | `/api/v1/ventas/{id}/agradecimiento` | X-API-Key | Agradecido = Enviado/Omitido/Pendiente |
 | GET | `/api/v1/cotizaciones/` | X-API-Key | Lista cotizaciones paginada |
 | GET | `/api/v1/cotizaciones/cliente/{celular}` | X-API-Key | Cotizaciones de un cliente |
 | POST | `/api/v1/cotizaciones/` | X-API-Key | Guardar cotización (invalida cache cotizaciones) |

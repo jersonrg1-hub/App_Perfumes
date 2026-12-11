@@ -163,6 +163,10 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
     }
 
     messenger.showSnackBar(SnackBar(
+      // Más largo que el default (4s): con "Enviado" el SnackBar aparece
+      // mientras la usuaria está dentro de WhatsApp, y debe seguir ahí al
+      // volver para poder deshacer si no llegó a enviar el mensaje.
+      duration: const Duration(seconds: 8),
       content: Text(valor == 'Enviado'
           ? 'Agradecimiento enviado · #${orden.idCompra}'
           : 'Omitido · #${orden.idCompra}'),
@@ -175,8 +179,11 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
             valor: 'Pendiente',
             filasSheet: orden.filas,
           );
+          // Refetch siempre: si la lista se recargó entre el envío y el
+          // deshacer, la orden ya no está en los datos en memoria y quitarla
+          // de "removidos" no basta para que reaparezca.
+          container.invalidate(porAgradecerProvider);
           if (!okUndo) {
-            container.invalidate(porAgradecerProvider);
             messenger.showSnackBar(const SnackBar(
               content: Text('No se pudo deshacer'),
               backgroundColor: AppColors.error,

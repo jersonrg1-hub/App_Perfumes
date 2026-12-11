@@ -8,7 +8,6 @@ import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/perfume.dart';
-import 'package:perfuteca/models/venta.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
 import 'package:perfuteca/theme/app_text_styles.dart';
@@ -17,15 +16,7 @@ import 'package:perfuteca/widgets/common/empty_state_widget.dart';
 import 'package:perfuteca/widgets/common/orden_item_row.dart';
 import 'package:perfuteca/widgets/common/staggered_list_item.dart';
 import 'package:shimmer/shimmer.dart';
-
-// IDs de órdenes removidas optimísticamente antes de que el API confirme
-final _pendientesRemovidosProvider =
-    StateProvider<Set<String>>((ref) => const {});
-
-List<OrdenAgrupada> _agrupar(List<VentaResponse> ventas) {
-  return agruparOrdenes(ventas)
-    ..sort((a, b) => (a.fecha ?? '').compareTo(b.fecha ?? ''));
-}
+import 'package:url_launcher/url_launcher.dart';
 
 // Días desde la fecha de la orden hasta hoy (Perú) — null si la fecha no
 // parsea. Compartido entre el borde de urgencia de la card y su badge.
@@ -56,33 +47,30 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(pendientesProvider);
+    final async = ref.watch(pendientesAgrupadosProvider);
     final perfumesMap = ref.watch(perfumesMapProvider).valueOrNull ?? {};
-    final removidos = ref.watch(_pendientesRemovidosProvider);
+    final elegido = ref.watch(grupoEnvioElegidoProvider);
 
     return async.when(
       loading: () => const _PendientesShimmer(),
       error: (e, _) => AppErrorWidget(
         error: e,
         title: 'Error al cargar pendientes',
-        subtitle: 'No se pudo conectar. Verifica tu conexión e intenta de nuevo.',
+        subtitle:
+            'No se pudo conectar. Verifica tu conexión e intenta de nuevo.',
         onRetry: () {
-          ref.read(_pendientesRemovidosProvider.notifier).state = const {};
+          ref.read(pendientesRemovidosProvider.notifier).state = const {};
           ref.invalidate(pendientesProvider);
         },
       ),
-      data: (ventas) {
+      data: (pendientes) {
         Future<void> onRefresh() async {
-          ref.read(_pendientesRemovidosProvider.notifier).state = const {};
+          ref.read(pendientesRemovidosProvider.notifier).state = const {};
           ref.invalidate(pendientesProvider);
           await ref.read(pendientesProvider.future);
         }
 
-        final ordenes = _agrupar(ventas)
-            .where((o) => !removidos.contains(o.idCompra))
-            .toList();
-
-        if (ordenes.isEmpty) {
+        if (pendientes.vacio) {
           return RefreshIndicator(
             onRefresh: onRefresh,
             // RefreshIndicator necesita un Scrollable descendiente para
@@ -104,11 +92,22 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
           );
         }
 
+        final grupos = pendientes.grupos;
+        final grupo = pendientes.activo(elegido);
+
         return _ListaOrdenes(
-          ordenes: ordenes,
+          ordenes: pendientes.de(grupo),
           perfumesMap: perfumesMap,
           onRefresh: onRefresh,
           yaAnimadas: _yaAnimadas,
+          vacioTitulo: 'Sin pendientes por ${grupo.label}',
+          selector: _SelectorEnvio(
+            grupos: grupos,
+            seleccionado: grupo,
+            conteo: {for (final g in grupos) g: pendientes.de(g).length},
+            onChanged: (g) =>
+                ref.read(grupoEnvioElegidoProvider.notifier).elegir(g),
+          ),
         );
       },
     );
@@ -123,11 +122,15 @@ class _ListaOrdenes extends StatelessWidget {
     required this.perfumesMap,
     required this.onRefresh,
     required this.yaAnimadas,
+    required this.selector,
+    required this.vacioTitulo,
   });
   final List<OrdenAgrupada> ordenes;
   final Map<String, Perfume> perfumesMap;
   final Future<void> Function() onRefresh;
   final Set<String> yaAnimadas;
+  final Widget selector;
+  final String vacioTitulo;
 
   @override
   Widget build(BuildContext context) {
@@ -135,34 +138,105 @@ class _ListaOrdenes extends StatelessWidget {
 
     return Column(
       children: [
+        selector,
         _ResumenBanner(cantidad: ordenes.length, total: totalPendiente),
         Expanded(
           child: RefreshIndicator(
             color: AppColors.primary,
             onRefresh: onRefresh,
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.sm,
-              ),
-              itemCount: ordenes.length,
-              itemBuilder: (_, i) {
-                final id = ordenes[i].idCompra;
-                return StaggeredListItem(
-                  key: ValueKey(id),
-                  id: id,
-                  index: i,
-                  yaAnimadas: yaAnimadas,
-                  child: OrdenAgrupadaCard(
-                    orden: ordenes[i],
-                    perfumesMap: perfumesMap,
+            child: ordenes.isEmpty
+                ? LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints:
+                            BoxConstraints(minHeight: constraints.maxHeight),
+                        child: EmptyStateWidget(
+                          icon: Icons.check_circle_outline_rounded,
+                          title: vacioTitulo,
+                          subtitle: 'Todo entregado en este grupo',
+                        ),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    itemCount: ordenes.length,
+                    itemBuilder: (_, i) {
+                      final id = ordenes[i].idCompra;
+                      return StaggeredListItem(
+                        key: ValueKey(id),
+                        id: id,
+                        index: i,
+                        yaAnimadas: yaAnimadas,
+                        child: OrdenAgrupadaCard(
+                          orden: ordenes[i],
+                          perfumesMap: perfumesMap,
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
         ),
       ],
+    );
+  }
+}
+
+// ── Selector de tipo de envío ─────────────────────────────────────────────────
+
+class _SelectorEnvio extends StatelessWidget {
+  const _SelectorEnvio({
+    required this.grupos,
+    required this.seleccionado,
+    required this.conteo,
+    required this.onChanged,
+  });
+  final List<GrupoEnvio> grupos;
+  final GrupoEnvio seleccionado;
+  final Map<GrupoEnvio, int> conteo;
+  final ValueChanged<GrupoEnvio> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.sm, AppSpacing.md, 0),
+      child: SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<GrupoEnvio>(
+          showSelectedIcon: false,
+          segments: [
+            for (final g in grupos)
+              ButtonSegment(
+                value: g,
+                icon: Icon(
+                  switch (g) {
+                    GrupoEnvio.motorizado => Icons.two_wheeler_rounded,
+                    GrupoEnvio.shalom => Icons.local_shipping_outlined,
+                    GrupoEnvio.otros => Icons.more_horiz_rounded,
+                  },
+                  size: 16,
+                ),
+                label: Text(
+                    conteo[g] == null ? g.label : '${g.label} (${conteo[g]})'),
+              ),
+          ],
+          selected: {seleccionado},
+          onSelectionChanged: (s) => onChanged(s.first),
+          style: SegmentedButton.styleFrom(
+            backgroundColor: AppColors.background,
+            foregroundColor: AppColors.textMuted,
+            selectedForegroundColor: AppColors.primaryDark,
+            selectedBackgroundColor: AppColors.primaryPale,
+            side: const BorderSide(color: AppColors.primaryLight),
+            textStyle: AppTextStyles.body.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -263,7 +337,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
     _procesando = true;
 
     // Capturado antes del optimistic-hide: al agregar esta orden a
-    // _pendientesRemovidosProvider el ListView la excluye de inmediato y
+    // pendientesRemovidosProvider el ListView la excluye de inmediato y
     // esta State se desmonta en el mismo frame, mucho antes de que resuelva
     // el await de abajo. Llamar ref.read/ref.invalidate (WidgetRef) después
     // de eso lanza StateError porque el ref queda ligado al ciclo de vida
@@ -273,7 +347,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
 
     // Optimista: ocultar la tarjeta de inmediato
     container
-        .read(_pendientesRemovidosProvider.notifier)
+        .read(pendientesRemovidosProvider.notifier)
         .update((s) => {...s, widget.orden.idCompra});
 
     final ok = await container.read(estadoVentaProvider.notifier).actualizar(
@@ -292,7 +366,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
       // estado viejo. Sin invalidar acá, restaurar la tarjeta la revive con
       // datos obsoletos en vez de reflejar la verdad del servidor.
       container
-          .read(_pendientesRemovidosProvider.notifier)
+          .read(pendientesRemovidosProvider.notifier)
           .update((s) => {...s}..remove(widget.orden.idCompra));
       container.invalidate(pendientesProvider);
       if (mounted) {
@@ -492,8 +566,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      if (orden.celular != null)
-                        Text(orden.celular!, style: AppTextStyles.bodySmall),
+                      if (orden.celular?.trim().isNotEmpty == true)
+                        _CelularTappable(celular: orden.celular!.trim()),
                       if (orden.fecha != null) ...[
                         const SizedBox(height: 3),
                         _FechaAgeBadge(fecha: orden.fecha!),
@@ -561,21 +635,28 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.xs + 2),
-                Row(
-                  children: [
-                    const Icon(Icons.location_on_outlined,
-                        size: 13, color: AppColors.textMuted),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        orden.direccion ?? '—',
-                        style: AppTextStyles.bodySmall,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                if (GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.motorizado &&
+                    orden.direccion?.trim().isNotEmpty == true)
+                  _DireccionMaps(
+                    direccion: orden.direccion!.trim(),
+                    distrito: orden.distrito,
+                  )
+                else
+                  Row(
+                    children: [
+                      const Icon(Icons.location_on_outlined,
+                          size: 13, color: AppColors.textMuted),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          orden.direccion ?? '—',
+                          style: AppTextStyles.bodySmall,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
                 if (orden.distrito?.trim().isNotEmpty == true) ...[
                   const SizedBox(height: AppSpacing.xs),
                   Row(
@@ -728,33 +809,152 @@ class _FechaAgeBadge extends StatelessWidget {
         const SizedBox(width: AppSpacing.xs),
         Text(
           label,
-          style:
-              AppTextStyles.notasLabel.copyWith(color: color, fontSize: 11),
+          style: AppTextStyles.notasLabel.copyWith(color: color, fontSize: 11),
         ),
       ],
     );
   }
 }
 
+// ── Celular → WhatsApp ────────────────────────────────────────────────────────
+
+class _CelularTappable extends StatelessWidget {
+  const _CelularTappable({required this.celular});
+  final String celular;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        // Solo dígitos: filas viejas del Sheet pueden traer espacios o "+51",
+        // y el link wa.me falla con esos caracteres.
+        onTap: () => abrirWhatsAppBusiness(
+          celular: celular.replaceAll(RegExp(r'\D'), ''),
+          mensaje: '',
+        ),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.chat_rounded,
+                  size: 12, color: AppColors.whatsappDark),
+              const SizedBox(width: AppSpacing.xs),
+              Text(
+                celular,
+                style: AppTextStyles.bodySmall.copyWith(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w600,
+                  decoration: TextDecoration.underline,
+                  decorationColor: AppColors.primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+// ── Dirección → Google Maps (solo Motorizado) ────────────────────────────────
+
+class _DireccionMaps extends StatelessWidget {
+  const _DireccionMaps({required this.direccion, this.distrito});
+  final String direccion;
+  final String? distrito;
+
+  Future<void> _abrir(BuildContext context) async {
+    final partes = [
+      direccion,
+      if (distrito?.trim().isNotEmpty == true) distrito!.trim(),
+      'Perú',
+    ];
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': partes.join(', '),
+    });
+    var ok = false;
+    try {
+      ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo abrir Google Maps'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: () => _abrir(context),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            children: [
+              const Icon(Icons.location_on_outlined,
+                  size: 13, color: AppColors.primary),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  direccion,
+                  style: AppTextStyles.bodySmall.copyWith(
+                    color: AppColors.primary,
+                    decoration: TextDecoration.underline,
+                    decorationColor: AppColors.primary,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              const Icon(Icons.map_rounded, size: 14, color: AppColors.primary),
+            ],
+          ),
+        ),
+      );
+}
+
 // ── Shimmer de carga ──────────────────────────────────────────────────────────
 
-class _PendientesShimmer extends StatelessWidget {
+class _PendientesShimmer extends ConsumerWidget {
   const _PendientesShimmer();
 
   @override
-  Widget build(BuildContext context) => Shimmer.fromColors(
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Selector real (sin conteos) arriba, así no aparece de golpe al terminar
+    // de cargar y ya se puede elegir el grupo mientras llegan los datos.
+    final elegido = ref.watch(grupoEnvioElegidoProvider);
+    const grupos = [GrupoEnvio.motorizado, GrupoEnvio.shalom];
+    return Column(
+      children: [
+        _SelectorEnvio(
+          grupos: grupos,
+          seleccionado: grupos.contains(elegido) ? elegido! : grupos.first,
+          conteo: const {},
+          onChanged: (g) =>
+              ref.read(grupoEnvioElegidoProvider.notifier).elegir(g),
+        ),
+        Expanded(child: _shimmer()),
+      ],
+    );
+  }
+
+  Widget _shimmer() => Shimmer.fromColors(
         baseColor: AppColors.primaryLight,
         highlightColor: AppColors.primaryPale,
         child: ListView.builder(
           padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-          itemCount: 4,
+          itemCount: 5,
           itemBuilder: (_, i) => Container(
             margin: const EdgeInsets.only(bottom: AppSpacing.sm),
             // Alterna alto/bajo para acercarse a la variación real de las
             // cards (1 ítem vs 5+) — antes un alto fijo daba un salto de
             // layout brusco al terminar de cargar.
-            height: i.isEven ? 200 : 150,
+            // Primer bloque imita el banner de resumen.
+            height: i == 0 ? 40 : (i.isEven ? 200 : 150),
             decoration: BoxDecoration(
               color: AppColors.surface,
               borderRadius: BorderRadius.circular(AppSpacing.radiusMd),

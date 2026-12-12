@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/errors/app_exception.dart';
 import 'package:perfuteca/core/utils/validators.dart';
 import 'package:perfuteca/models/cotizacion.dart';
 import 'package:perfuteca/models/perfume.dart';
@@ -301,7 +302,11 @@ class NuevaCotizacionNotifier extends Notifier<NuevaCotizacionState> {
         paso:        3,
       );
     } catch (e) {
-      state = state.copyWith(registrando: false, error: e.toString());
+      state = state.copyWith(
+        registrando: false,
+        error: appErrorMessage(
+            e, 'No se pudo guardar la cotización. Intenta de nuevo.'),
+      );
     }
   }
 

@@ -37,7 +37,7 @@ lib/
 | estadisticas | `estadisticas_screen` + 5 tabs | `estadisticas_provider` |
 | marcas | `marcas_screen` | `marcas_provider` |
 | notas | `notas_screen` | `notas_provider` |
-| ventas | `ventas_screen`, `pendientes_screen`, `historial_screen`, `cotizaciones_hoy_screen` | `ventas_provider` |
+| ventas | `ventas_screen`, `pendientes_screen`, `historial_screen`, `cotizaciones_hoy_screen`, `agradecer_screen` | `ventas_provider` |
 
 ## State management
 

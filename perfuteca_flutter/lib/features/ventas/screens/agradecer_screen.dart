@@ -1,0 +1,329 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/utils/mensaje_agradecimiento.dart';
+import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
+import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
+    show perfumesMapProvider;
+import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
+import 'package:perfuteca/models/orden_agrupada.dart';
+import 'package:perfuteca/theme/app_colors.dart';
+import 'package:perfuteca/theme/app_spacing.dart';
+import 'package:perfuteca/theme/app_text_styles.dart';
+import 'package:perfuteca/widgets/common/app_error_widget.dart';
+import 'package:perfuteca/widgets/common/app_loading_widget.dart';
+import 'package:perfuteca/widgets/common/empty_state_widget.dart';
+import 'package:perfuteca/widgets/common/staggered_list_item.dart';
+
+/// 'yyyy-mm-dd...' → 'dd/mm'. Fallback: texto original.
+String _fechaCorta(String? fecha) {
+  final d = fecha == null ? null : DateTime.tryParse(fecha);
+  if (d == null) return fecha ?? '—';
+  return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+}
+
+class AgradecerScreen extends ConsumerStatefulWidget {
+  const AgradecerScreen({super.key});
+
+  @override
+  ConsumerState<AgradecerScreen> createState() => _AgradecerScreenState();
+}
+
+class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
+  // Órdenes que ya reprodujeron su animación de entrada (ver PendientesScreen).
+  final Set<String> _yaAnimadas = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(porAgradecerProvider);
+    final removidos = ref.watch(agradecimientoRemovidosProvider);
+
+    Future<void> onRefresh() async {
+      ref.read(agradecimientoRemovidosProvider.notifier).state = const {};
+      ref.invalidate(porAgradecerProvider);
+      await ref.read(porAgradecerProvider.future);
+    }
+
+    return async.when(
+      loading: () => const AppLoadingWidget(),
+      error: (e, _) => AppErrorWidget(
+        error: e,
+        title: 'Error al cargar agradecimientos',
+        subtitle: 'No se pudo conectar. Verifica tu conexión e intenta de nuevo.',
+        onRetry: () {
+          ref.read(agradecimientoRemovidosProvider.notifier).state = const {};
+          ref.invalidate(porAgradecerProvider);
+        },
+      ),
+      data: (ventas) {
+        // Más recientes primero — se agradece lo último que se entregó.
+        final ordenes = agruparOrdenes(ventas)
+            .where((o) => !removidos.contains(o.idCompra))
+            .toList()
+          ..sort((a, b) => (b.fecha ?? '').compareTo(a.fecha ?? ''));
+
+        if (ordenes.isEmpty) {
+          return RefreshIndicator(
+            color: AppColors.primary,
+            onRefresh: onRefresh,
+            // Scrollable necesario para que el pull-to-refresh dispare.
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: const EmptyStateWidget(
+                    icon: Icons.favorite_border_rounded,
+                    title: '¡Todos agradecidos!',
+                    subtitle: 'Las ventas que entregues aparecerán aquí',
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return RefreshIndicator(
+          color: AppColors.primary,
+          onRefresh: onRefresh,
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            itemCount: ordenes.length,
+            itemBuilder: (_, i) {
+              final id = ordenes[i].idCompra;
+              return StaggeredListItem(
+                key: ValueKey(id),
+                id: id,
+                index: i,
+                yaAnimadas: _yaAnimadas,
+                child: _AgradecerCard(orden: ordenes[i]),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AgradecerCard extends ConsumerStatefulWidget {
+  const _AgradecerCard({required this.orden});
+  final OrdenAgrupada orden;
+
+  @override
+  ConsumerState<_AgradecerCard> createState() => _AgradecerCardState();
+}
+
+class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
+  // Evita doble-tap mientras se abre WhatsApp / responde el API.
+  bool _procesando = false;
+
+  /// Oculta la tarjeta, marca [valor] en el backend y ofrece Deshacer.
+  /// Patrón de Pendientes: container + messenger capturados ANTES del hide,
+  /// porque la tarjeta se desmonta en el mismo frame y su WidgetRef deja
+  /// de ser usable.
+  Future<void> _resolver(String valor, {bool abrirWhatsApp = false}) async {
+    if (_procesando) return;
+    _procesando = true;
+
+    final orden = widget.orden;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final removidos = container.read(agradecimientoRemovidosProvider.notifier);
+    final notifier = container.read(agradecimientoProvider.notifier);
+
+    if (abrirWhatsApp) {
+      await abrirWhatsAppBusiness(
+        celular: orden.celular,
+        alias: orden.alias,
+        mensaje: mensajeAgradecimiento(
+          comprador: orden.comprador,
+          cantidad: orden.items.length,
+          recurrente: orden.esClienteRecurrente,
+        ),
+      );
+    }
+
+    removidos.update((s) => {...s, orden.idCompra});
+
+    final ok = await notifier.marcar(
+      idVenta: orden.idCompra,
+      valor: valor,
+      filasSheet: orden.filas,
+    );
+    _procesando = false;
+
+    if (!ok) {
+      removidos.update((s) => {...s}..remove(orden.idCompra));
+      container.invalidate(porAgradecerProvider);
+      messenger.showSnackBar(const SnackBar(
+        content: Text('Error al guardar el agradecimiento'),
+        backgroundColor: AppColors.error,
+      ));
+      return;
+    }
+
+    messenger.showSnackBar(SnackBar(
+      // Más largo que el default (4s): con "Enviado" el SnackBar aparece
+      // mientras la usuaria está dentro de WhatsApp, y debe seguir ahí al
+      // volver para poder deshacer si no llegó a enviar el mensaje.
+      duration: const Duration(seconds: 8),
+      content: Text(valor == 'Enviado'
+          ? 'Agradecimiento enviado · #${orden.idCompra}'
+          : 'Omitido · #${orden.idCompra}'),
+      action: SnackBarAction(
+        label: 'Deshacer',
+        onPressed: () async {
+          removidos.update((s) => {...s}..remove(orden.idCompra));
+          final okUndo = await notifier.marcar(
+            idVenta: orden.idCompra,
+            valor: 'Pendiente',
+            filasSheet: orden.filas,
+          );
+          // Refetch siempre: si la lista se recargó entre el envío y el
+          // deshacer, la orden ya no está en los datos en memoria y quitarla
+          // de "removidos" no basta para que reaparezca.
+          container.invalidate(porAgradecerProvider);
+          if (!okUndo) {
+            messenger.showSnackBar(const SnackBar(
+              content: Text('No se pudo deshacer'),
+              backgroundColor: AppColors.error,
+            ));
+          }
+        },
+      ),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final orden = widget.orden;
+    final n = orden.items.length;
+    final perfumesMap = ref.watch(perfumesMapProvider).valueOrNull ?? {};
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        border: Border.all(color: AppColors.primaryLight),
+        boxShadow: const [
+          BoxShadow(
+              color: AppColors.shadowColor, blurRadius: 4, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      orden.comprador ?? '—',
+                      style: AppTextStyles.body.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      '#${orden.idCompra} · ${_fechaCorta(orden.fecha)}'
+                      '${orden.celular != null ? ' · ${orden.celular}' : ''}',
+                      style: AppTextStyles.bodySmall,
+                    ),
+                    if (orden.esClienteRecurrente) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      Row(
+                        children: [
+                          const Icon(Icons.replay_rounded,
+                              size: 12, color: AppColors.gold),
+                          const SizedBox(width: AppSpacing.xs),
+                          Text(
+                            'Cliente que vuelve',
+                            style: AppTextStyles.bodySmall
+                                .copyWith(color: AppColors.gold),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryPale,
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                ),
+                child: Text(
+                  '$n decant${n != 1 ? 's' : ''}',
+                  style: AppTextStyles.priceLabel
+                      .copyWith(color: AppColors.primaryDark),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          // Qué compró — para tener contexto al escribirle o si responde.
+          ...orden.itemsConNormId.map((entry) {
+            final perfume = perfumeDeItem(entry, perfumesMap);
+            final nombre = perfume != null
+                ? '${perfume.nombre} (${perfume.marca})'
+                : nombreFallbackItem(entry.item);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: Row(
+                children: [
+                  const Icon(Icons.circle, size: 5, color: AppColors.primary),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      '$nombre  ·  ${entry.item.mlVendido ?? '?'} ml',
+                      style: AppTextStyles.bodySmall
+                          .copyWith(color: AppColors.textSecondary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              TextButton(
+                onPressed: () => _resolver('Omitido'),
+                style: TextButton.styleFrom(
+                    foregroundColor: AppColors.textMuted),
+                child: const Text('Omitir'),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => _resolver('Enviado', abrirWhatsApp: true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.whatsappDark,
+                    padding:
+                        const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  ),
+                  icon: const Icon(Icons.favorite_rounded, size: 16),
+                  label: const Text('Enviar agradecimiento'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

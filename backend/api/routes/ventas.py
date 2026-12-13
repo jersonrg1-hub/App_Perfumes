@@ -33,9 +33,11 @@ from backend.api.dependencies import (
     df_to_json_list,
     paginate_df,
     stock_lock,
+    cargar_o_503,
+    error_interno,
+    invalidar_derivados_ventas,
 )
 import logging
-from backend.api.routes import estadisticas as _estadisticas_mod
 from backend.api.models import (
     VentaRequest,
     VentaRegistrada,
@@ -70,7 +72,12 @@ def _registrar_venta_o_advertir(repo: SheetsRepository, cesta: list, cliente: di
     except StockUpdateError as e:
         return e.id_compra, False
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error al registrar venta: {e}")
+        # Puede que la venta sí se haya guardado (ver _append_rows_verificado):
+        # se pide revisar antes de reintentar para no duplicarla.
+        raise error_interno(
+            "No se pudo confirmar el registro de la venta. "
+            "Revisa Pendientes antes de volver a intentarlo.", e,
+        )
 
 
 def _invalidar_caches_venta(*, catalogo: bool, cotizaciones: bool) -> None:
@@ -79,8 +86,7 @@ def _invalidar_caches_venta(*, catalogo: bool, cotizaciones: bool) -> None:
         invalidar_cache_catalogo()
     if cotizaciones:
         invalidar_cache_cotizaciones()
-    _estadisticas_mod._invalidar_cache_stats()
-    _estadisticas_mod._invalidar_cache_clientes()
+    invalidar_derivados_ventas()
 
 
 @router.get(
@@ -104,10 +110,7 @@ def listar_ventas(
     Ejemplo: GET /api/v1/ventas/?limit=20&offset=0&estado=Pendiente
              GET /api/v1/ventas/?fecha=2026-12-10&limit=500
     """
-    try:
-        df = get_ventas_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
+    df = cargar_o_503(get_ventas_cached, repo, "las ventas")
 
     if not df.empty and estado and "Estado" in df.columns:
         df = df[df["Estado"] == estado]
@@ -133,10 +136,7 @@ def listar_pendientes(repo: SheetsRepository = Depends(get_repo)):
     Ventas con Estado='Pendiente'.
     Para Flutter: pantalla de despacho — lista de pedidos a entregar.
     """
-    try:
-        df = get_ventas_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
+    df = cargar_o_503(get_ventas_cached, repo, "las ventas")
 
     if df.empty or "Estado" not in df.columns:
         return []
@@ -155,10 +155,7 @@ def listar_por_agradecer(repo: SheetsRepository = Depends(get_repo)):
     Para Flutter: pestaña "Agradecer". Ventas históricas tienen Agradecido
     vacío y nunca aparecen. Sin la columna en la hoja → [].
     """
-    try:
-        df = get_ventas_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
+    df = cargar_o_503(get_ventas_cached, repo, "las ventas")
 
     if df.empty or "Estado" not in df.columns or "Agradecido" not in df.columns:
         return []
@@ -204,10 +201,7 @@ def ventas_por_cliente(
         "compras": [...lista de ventas del cliente...]
       }
     """
-    try:
-        df = get_ventas_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
+    df = cargar_o_503(get_ventas_cached, repo, "las ventas")
 
     if df.empty or "Celular" not in df.columns:
         return {"resumen": None, "compras": []}
@@ -370,13 +364,12 @@ def actualizar_estado_venta(
                     for fila in body.filas_sheet
                 ])
             except Exception as e:
-                raise HTTPException(status_code=500, detail=f"Error al actualizar estado: {e}")
+                raise error_interno("No se pudo actualizar el estado de la venta.", e)
 
             # Anuladas no viven en el caché (fetch_sales las excluye): se
             # quitan de memoria en vez de releer toda la hoja.
             parchear_cache_ventas(body.filas_sheet, eliminar=True)
-            _estadisticas_mod._invalidar_cache_stats()
-            _estadisticas_mod._invalidar_cache_clientes()
+            invalidar_derivados_ventas()
 
             filas_para_restock = [
                 f for f in filas_actuales
@@ -394,7 +387,7 @@ def actualizar_estado_venta(
                 (fila, dict(cambios)) for fila in body.filas_sheet
             ])
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Error al actualizar estado: {e}")
+            raise error_interno("No se pudo actualizar el estado de la venta.", e)
 
         # Mismo cambio ya escrito en Sheets, aplicado al caché — la recarga
         # de pendientes/agradecer/stats que pide Flutter sale de memoria.
@@ -402,8 +395,7 @@ def actualizar_estado_venta(
             "Estado": body.nuevo_estado,
             **({"Agradecido": "Pendiente"} if body.nuevo_estado == "Entregado" else {}),
         })
-        _estadisticas_mod._invalidar_cache_stats()
-        _estadisticas_mod._invalidar_cache_clientes()
+        invalidar_derivados_ventas()
 
     if filas_para_restock:
         try:
@@ -448,7 +440,7 @@ def actualizar_agradecimiento(
             (fila, {COL_AGRADECIDO_NUM: body.valor}) for fila in body.filas_sheet
         ])
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error al actualizar agradecimiento: {e}")
+        raise error_interno("No se pudo actualizar el agradecimiento.", e)
 
     parchear_cache_ventas(body.filas_sheet, {"Agradecido": body.valor})
     return {"id_venta": id_venta, "agradecido": body.valor}

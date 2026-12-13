@@ -153,42 +153,80 @@ def test_filas_sheet_acepta_desde_2():
 
 # ── 4. Caché de stats no guarda resultado obsoleto ────────────────────────────
 
+import backend.api.dependencies as deps
+
+
 def _df_ventas():
     return pd.DataFrame({
         "ID_Compra": ["V1"], "Estado": ["Pendiente"], "Fecha": [pd.Timestamp("2026-01-05")],
         "Precio_Cobrado": [10.0], "Ml_Vendido": [5], "ID_Perfume": ["1"],
         "Celular": ["987654321"], "Tipo_Envio": ["Shalom"], "Distrito": ["Lima"],
+        "Comprador": ["Ana"], "Direccion": ["Av 1"],
     })
 
 
-@pytest.mark.parametrize("endpoint, compute, cache_attr", [
-    ("get_resumen", "_compute_resumen", "_cache_stats"),
-    ("get_historico", "_compute_historico", "_cache_historico"),
-])
-def test_invalidacion_durante_calculo_no_deja_cache_obsoleto(endpoint, compute, cache_attr):
-    est._invalidar_cache_stats()
+_ENDPOINTS = [
+    ("get_resumen", "_compute_resumen", deps.cache_resumen),
+    ("get_historico", "_compute_historico", deps.cache_historico),
+    ("get_clientes", "_compute_clientes", deps.cache_clientes),
+]
+
+
+def _llamar(endpoint):
+    kwargs = {"limit": 30, "offset": 0, "q": None} if endpoint == "get_clientes" else {}
+    return getattr(est, endpoint)(repo=MagicMock(), **kwargs)
+
+
+@pytest.mark.parametrize("endpoint, compute, cache", _ENDPOINTS)
+def test_invalidacion_durante_calculo_no_deja_cache_obsoleto(endpoint, compute, cache):
+    deps.invalidar_derivados_ventas()
     original = getattr(est, compute)
 
     def compute_con_invalidacion(*args, **kwargs):
         resultado = original(*args, **kwargs)
         # Una venta llega mientras se calcula con datos ya viejos
-        est._invalidar_cache_stats()
+        deps.invalidar_derivados_ventas()
         return resultado
 
     with patch.object(est, "get_ventas_cached", return_value=_df_ventas()), \
          patch.object(est, compute, side_effect=compute_con_invalidacion):
-        getattr(est, endpoint)(repo=MagicMock())
+        _llamar(endpoint)
 
-    assert getattr(est, cache_attr) is None
+    assert cache.valor is None
 
 
-@pytest.mark.parametrize("endpoint, cache_attr", [
-    ("get_resumen", "_cache_stats"),
-    ("get_historico", "_cache_historico"),
-])
-def test_sin_invalidacion_si_guarda_cache(endpoint, cache_attr):
-    est._invalidar_cache_stats()
-    with patch.object(est, "get_ventas_cached", return_value=_df_ventas()):
-        getattr(est, endpoint)(repo=MagicMock())
-    assert getattr(est, cache_attr) is not None
-    est._invalidar_cache_stats()
+@pytest.mark.parametrize("endpoint, compute, cache", _ENDPOINTS)
+def test_sin_invalidacion_si_guarda_cache_y_no_recalcula(endpoint, compute, cache):
+    deps.invalidar_derivados_ventas()
+    with patch.object(est, "get_ventas_cached", return_value=_df_ventas()) as cargar:
+        _llamar(endpoint)
+        _llamar(endpoint)
+    assert cache.valor is not None
+    assert cargar.call_count == 1
+    deps.invalidar_derivados_ventas()
+
+
+def test_carga_fallida_da_503_sin_detalle_tecnico():
+    deps.invalidar_derivados_ventas()
+    with patch.object(est, "get_ventas_cached", side_effect=RuntimeError("token secreto xyz")):
+        with pytest.raises(HTTPException) as exc:
+            est.get_resumen(repo=MagicMock())
+    assert exc.value.status_code == 503
+    assert "xyz" not in exc.value.detail
+
+
+# ── 10. Mismo criterio de "venta válida" en resumen, clientes e histórico ─────
+
+def test_estado_vacio_no_cuenta_en_ninguna_metrica():
+    from backend.core.config import hoy_peru
+    hoy = pd.Timestamp(hoy_peru())
+    valida = _df_ventas().assign(Fecha=hoy)
+    df = pd.concat([valida, valida.assign(ID_Compra="V2", Estado="")], ignore_index=True)
+
+    resumen = est._compute_resumen(df, 0)
+    historico = est._compute_historico(df)
+    clientes = est._compute_clientes(df)
+
+    assert resumen["hoy"]["ventas"] == 1 and resumen["mes"]["total"] == 10.0
+    assert historico["total_ventas"] == 1 and historico["total_ingresos"] == 10.0
+    assert clientes[0]["total_compras"] == 1 and clientes[0]["total_gastado"] == 10.0

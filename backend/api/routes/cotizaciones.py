@@ -23,6 +23,7 @@ from backend.api.dependencies import (
     get_repo, verify_api_key, df_to_json_list,
     get_cotizaciones_cached, invalidar_cache_cotizaciones,
     paginate_df,
+    cargar_o_503, error_interno,
 )
 from backend.api.models import (
     CotizacionRequest,
@@ -62,10 +63,7 @@ def listar_cotizaciones(
     Ejemplo: GET /api/v1/cotizaciones/?limit=20&offset=0&estado=Enviado
     Ejemplo: GET /api/v1/cotizaciones/?limit=100&fecha_desde=2026-06-26
     """
-    try:
-        df = get_cotizaciones_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar cotizaciones: {e}")
+    df = cargar_o_503(get_cotizaciones_cached, repo, "las cotizaciones")
 
     if not df.empty and estado and "Estado" in df.columns:
         df = df[df["Estado"] == estado]
@@ -99,10 +97,7 @@ def cotizaciones_por_cliente(
     Para Flutter: pantalla de historial del cliente.
     Ejemplo: GET /api/v1/cotizaciones/cliente/987654321
     """
-    try:
-        df = get_cotizaciones_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar cotizaciones: {e}")
+    df = cargar_o_503(get_cotizaciones_cached, repo, "las cotizaciones")
 
     if df.empty or "Celular" not in df.columns:
         return []
@@ -133,7 +128,7 @@ def guardar_cotizacion(
         invalidar_cache_cotizaciones()
         return CotizacionRegistrada(id_cotizacion=id_cot)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error al guardar cotizacion: {e}")
+        raise error_interno("No se pudo guardar la cotización.", e)
 
 
 @router.put(
@@ -170,7 +165,7 @@ def actualizar_estado_cotizacion(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error al actualizar cotizacion: {e}")
+        raise error_interno("No se pudo actualizar la cotización.", e)
 
 
 # ── Serialización ─────────────────────────────────────────────────────────────

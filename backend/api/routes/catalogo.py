@@ -32,6 +32,7 @@ from backend.api.dependencies import (
     invalidar_cache_completos,
     verify_api_key,
     stock_lock,
+    cargar_o_503,
 )
 from backend.api.models import (
     PerfumeResponse, Paginated, AjusteStockRequest, AjusteStockResponse,
@@ -96,11 +97,8 @@ def listar_catalogo(
     - Verificar has_more antes de cargar más
     - Cachear localmente en SQLite/SharedPreferences (TTL 30 min)
     """
-    try:
-        df = get_catalogo_cached(repo)
-        completos = get_completos_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar catalogo: {e}")
+    df = cargar_o_503(get_catalogo_cached, repo, "el catálogo")
+    completos = cargar_o_503(get_completos_cached, repo, "el catálogo")
 
     return paginate_df(df, lambda pagina: _serializar_catalogo(pagina, completos), limit, offset)
 
@@ -131,10 +129,7 @@ def listar_marcas(repo: SheetsRepository = Depends(get_repo)):
     Marcas únicas ordenadas alfabéticamente, derivadas del catálogo cacheado.
     Para Flutter: poblar el dropdown de filtro de marcas.
     """
-    try:
-        df = get_catalogo_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar marcas: {e}")
+    df = cargar_o_503(get_catalogo_cached, repo, "las marcas")
     return sorted(df["Marca"].dropna().unique().tolist())
 
 
@@ -157,11 +152,8 @@ def buscar_perfumes(
     Para Flutter: llamar al escribir en el buscador (debounce 300 ms).
     Ejemplo: GET /api/v1/catalogo/buscar?q=noir&marca=YSL
     """
-    try:
-        df = get_catalogo_cached(repo)
-        completos = get_completos_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar catalogo: {e}")
+    df = cargar_o_503(get_catalogo_cached, repo, "el catálogo")
+    completos = cargar_o_503(get_completos_cached, repo, "el catálogo")
 
     resultado = filtrar_catalogo(df, texto=q, marca=marca or "")
     return paginate_df(resultado, lambda pagina: _serializar_catalogo(pagina, completos), limit, offset)
@@ -213,11 +205,8 @@ def obtener_perfume(
     Para Flutter: pantalla de detalle al tocar una tarjeta.
     Retorna 404 si el ID no existe.
     """
-    try:
-        df = get_catalogo_cached(repo)
-        completos = get_completos_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar catalogo: {e}")
+    df = cargar_o_503(get_catalogo_cached, repo, "el catálogo")
+    completos = cargar_o_503(get_completos_cached, repo, "el catálogo")
 
     fila = df[df["ID_Perfume"].astype(str) == str(id_perfume)]
     if fila.empty:

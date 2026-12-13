@@ -80,8 +80,7 @@ def test_anular_venta_excluye_completos_del_restock():
 
     with patch.object(ventas_route, "invalidar_cache_ventas"), \
          patch.object(ventas_route, "invalidar_cache_catalogo"), \
-         patch.object(ventas_route._estadisticas_mod, "_invalidar_cache_stats"), \
-         patch.object(ventas_route._estadisticas_mod, "_invalidar_cache_clientes"):
+         patch.object(ventas_route, "invalidar_derivados_ventas"):
         ventas_route.actualizar_estado_venta("V001", body, repo=repo)
 
     items_anulados = repo.restore_stock_batch.call_args[0][0]
@@ -102,8 +101,7 @@ def test_anular_venta_con_ml_vendido_corrupto_no_lanza():
 
     with patch.object(ventas_route, "invalidar_cache_ventas"), \
          patch.object(ventas_route, "invalidar_cache_catalogo"), \
-         patch.object(ventas_route._estadisticas_mod, "_invalidar_cache_stats"), \
-         patch.object(ventas_route._estadisticas_mod, "_invalidar_cache_clientes"):
+         patch.object(ventas_route, "invalidar_derivados_ventas"):
         resultado = ventas_route.actualizar_estado_venta("V001", body, repo=repo)
 
     assert resultado == {"id_venta": "V001", "estado": "Anulado"}

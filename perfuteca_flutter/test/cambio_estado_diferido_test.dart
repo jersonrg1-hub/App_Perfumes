@@ -5,18 +5,19 @@ import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/venta.dart';
 
 class _FakeEstadoVenta extends EstadoVentaNotifier {
-  _FakeEstadoVenta(this.resultado);
+  _FakeEstadoVenta(this.resultado, {this.warning});
   final bool resultado;
+  final String? warning;
   final llamadas = <(String, String, List<int>)>[];
 
   @override
-  Future<bool> actualizar({
+  Future<ResultadoCambioEstado> actualizar({
     required String idVenta,
     required String nuevoEstado,
     required List<int> filasSheet,
   }) async {
     llamadas.add((idVenta, nuevoEstado, filasSheet));
-    return resultado;
+    return (ok: resultado, warning: resultado ? warning : null);
   }
 }
 
@@ -28,8 +29,8 @@ OrdenAgrupada _orden(String id) => OrdenAgrupada(
 void main() {
   late _FakeEstadoVenta fake;
 
-  ProviderContainer crear({bool ok = true}) {
-    fake = _FakeEstadoVenta(ok);
+  ProviderContainer crear({bool ok = true, String? warning}) {
+    fake = _FakeEstadoVenta(ok, warning: warning);
     final c = ProviderContainer(overrides: [
       estadoVentaProvider.overrideWith(() => fake),
     ]);
@@ -74,9 +75,10 @@ void main() {
     final n = c.read(cambioEstadoDiferidoProvider.notifier);
 
     n.programar(_orden('A1'), 'Entregado');
-    final ok = await n.confirmar('A1');
+    final r = await n.confirmar('A1');
 
-    expect(ok, isTrue);
+    expect(r.ok, isTrue);
+    expect(r.warning, isNull);
     expect(fake.llamadas, hasLength(1));
     final (id, estado, filas) = fake.llamadas.single;
     expect((id, estado), ('A1', 'Entregado'));
@@ -90,10 +92,22 @@ void main() {
     final n = c.read(cambioEstadoDiferidoProvider.notifier);
 
     n.programar(_orden('A1'), 'Entregado');
-    final ok = await n.confirmar('A1');
+    final r = await n.confirmar('A1');
 
-    expect(ok, isFalse);
+    expect(r.ok, isFalse);
     expect(c.read(pendientesRemovidosProvider), isEmpty);
     expect(n.enEspera, isEmpty);
+  });
+
+  test('confirmar propaga el warning del backend (anulada sin restock)', () async {
+    final c = crear(warning: 'no se pudo reponer el stock');
+    final n = c.read(cambioEstadoDiferidoProvider.notifier);
+
+    n.programar(_orden('A1'), 'Anulado');
+    final r = await n.confirmar('A1');
+
+    expect(r.ok, isTrue);
+    expect(r.warning, 'no se pudo reponer el stock');
+    expect(c.read(pendientesRemovidosProvider), {'A1'});
   });
 }

@@ -295,18 +295,22 @@ final grupoEnvioElegidoProvider =
 
 // ── Actualizar estado de venta ────────────────────────────────────────────────
 
+/// ok=false si el API falló. warning: la operación quedó pero con un aviso
+/// del backend (ej. anulada sin poder reponer stock).
+typedef ResultadoCambioEstado = ({bool ok, String? warning});
+
 class EstadoVentaNotifier extends AsyncNotifier<void> {
   @override
   Future<void> build() async {}
 
-  Future<bool> actualizar({
+  Future<ResultadoCambioEstado> actualizar({
     required String  idVenta,
     required String  nuevoEstado,
     required List<int> filasSheet,
   }) async {
     state = const AsyncLoading();
     try {
-      await ref.read(ventasRepositoryProvider).actualizarEstadoOrden(
+      final warning = await ref.read(ventasRepositoryProvider).actualizarEstadoOrden(
         idVenta:     idVenta,
         nuevoEstado: nuevoEstado,
         filasSheet:  filasSheet,
@@ -318,10 +322,10 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
       ref.invalidate(resumenBackendProvider);
       ref.invalidate(ventasDelDiaProvider);
       state = const AsyncData(null);
-      return true;
+      return (ok: true, warning: warning);
     } catch (e) {
       state = AsyncError(e, StackTrace.current);
-      return false;
+      return (ok: false, warning: null);
     }
   }
 }
@@ -364,12 +368,12 @@ class CambioEstadoDiferidoNotifier extends Notifier<void> {
   }
 
   /// Envía el cambio al API. Si falla, la orden reaparece con datos frescos
-  /// del servidor (otro cambio pudo haberla resuelto). true si no había nada
-  /// en espera (ya deshecha).
-  Future<bool> confirmar(String idCompra) async {
+  /// del servidor (otro cambio pudo haberla resuelto). ok=true si no había
+  /// nada en espera (ya deshecha).
+  Future<ResultadoCambioEstado> confirmar(String idCompra) async {
     final p = _enEspera[idCompra];
-    if (p == null) return true;
-    final ok = await ref.read(estadoVentaProvider.notifier).actualizar(
+    if (p == null) return (ok: true, warning: null);
+    final resultado = await ref.read(estadoVentaProvider.notifier).actualizar(
           idVenta: idCompra,
           nuevoEstado: p.estado,
           filasSheet: p.filas,
@@ -377,16 +381,76 @@ class CambioEstadoDiferidoNotifier extends Notifier<void> {
     // Se quita recién al terminar: mientras el API está en vuelo un refresh
     // no debe revivir la tarjeta.
     _enEspera.remove(idCompra);
-    if (!ok) {
+    if (!resultado.ok) {
       ref
           .read(pendientesRemovidosProvider.notifier)
           .update((s) => {...s}..remove(idCompra));
       ref.invalidate(pendientesProvider);
     }
-    return ok;
+    return resultado;
   }
 }
 
 final cambioEstadoDiferidoProvider =
     NotifierProvider<CambioEstadoDiferidoNotifier, void>(
         CambioEstadoDiferidoNotifier.new);
+
+// ── Corregir nombre / dirección de una venta ─────────────────────────────────
+
+/// Nombre y dirección son lo único editable de una venta ya registrada.
+/// Solo envía los campos que cambiaron (recortados); si ninguno cambió no
+/// llama al API. true si se guardó (o no había nada que guardar).
+class EdicionVentaNotifier extends Notifier<void> {
+  @override
+  void build() {}
+
+  Future<bool> guardar({
+    required OrdenAgrupada orden,
+    required String comprador,
+    required String direccion,
+  }) async {
+    final cambios = cambiosEdicionVenta(
+      orden: orden,
+      comprador: comprador,
+      direccion: direccion,
+    );
+    if (cambios == null) return true;
+    try {
+      await ref.read(ventasRepositoryProvider).editarDatosVenta(
+            idVenta: orden.idCompra,
+            filasSheet: orden.filas,
+            comprador: cambios.comprador,
+            direccion: cambios.direccion,
+          );
+    } catch (_) {
+      return false;
+    }
+    ref.invalidate(pendientesProvider);
+    ref.invalidate(porAgradecerProvider);
+    ref.invalidate(historialProvider);
+    ref.invalidate(clientesStatsProvider);
+    return true;
+  }
+}
+
+final edicionVentaProvider =
+    NotifierProvider<EdicionVentaNotifier, void>(EdicionVentaNotifier.new);
+
+/// Campos a enviar al editar una orden: null el que no cambió (comparando
+/// sin espacios ni mayúsculas, porque el backend guarda en Title Case).
+/// null si no cambió ninguno.
+({String? comprador, String? direccion})? cambiosEdicionVenta({
+  required OrdenAgrupada orden,
+  required String comprador,
+  required String direccion,
+}) {
+  String norm(String? s) => (s ?? '').trim().toLowerCase();
+  final c = comprador.trim();
+  final d = direccion.trim();
+  final nuevoComprador =
+      c.isNotEmpty && norm(c) != norm(orden.comprador) ? c : null;
+  final nuevaDireccion =
+      d.isNotEmpty && norm(d) != norm(orden.direccion) ? d : null;
+  if (nuevoComprador == null && nuevaDireccion == null) return null;
+  return (comprador: nuevoComprador, direccion: nuevaDireccion);
+}

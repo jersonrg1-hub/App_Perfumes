@@ -98,6 +98,7 @@ Siempre usar estos antes de crear nuevos:
 | `AppErrorWidget` / `EmptyStateWidget` | `lib/widgets/common/` | No reimplementar por pantalla (ver Widgets reutilizables arriba) |
 | `parsearCesta()` / `lineasCotizacion()` | `lib/models/cesta_parseada.dart` | Texto de items de cotización → `ItemCesta` (match por `[#ID]`, luego nombre) |
 | `convertirCotizacionEnVenta()` / `BorradorVentaStore` | `lib/features/cotizaciones/providers/convertir_cotizacion_provider.dart` | Registro de venta desde cotización + borrador en disco — la card solo es UI |
+| `mostrarEditarDatosVenta()` / `edicionVentaProvider` | `lib/features/ventas/widgets/editar_datos_venta_sheet.dart` + `ventas_provider.dart` | Corregir solo nombre y dirección de una orden (botón lápiz en Pendientes) |
 | `catalogoFiltradoProvider` | `lib/features/catalogo/providers/catalogo_filtro_provider.dart` | Filtro por marca + orden del catálogo, memoizado |
 
 Pantallas grandes (`nueva_cotizacion_screen`, `historico_tab`, `resumen_tab`) están divididas con `part`/`part of` en subcarpetas homónimas (`nueva_cotizacion/`, `historico/`, `resumen/`): los widgets privados viven ahí.

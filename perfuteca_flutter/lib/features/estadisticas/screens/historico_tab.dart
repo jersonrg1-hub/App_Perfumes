@@ -197,10 +197,7 @@ class _HistoricoBody extends StatelessWidget {
           ),
 
         const SizedBox(height: AppSpacing.lg),
-        const _DesgloseSection(),
-
-        _TopPerfumesSection(masVendidos: s.masVendidosHistorico),
-        _RankingDistritosSection(distritos: s.distritoRanking),
+        const _DetallePeriodoSection(),
         const SizedBox(height: AppSpacing.xl),
       ],
     );
@@ -221,12 +218,22 @@ class _TimelineMeses extends StatefulWidget {
   State<_TimelineMeses> createState() => _TimelineMesesState();
 }
 
-class _TimelineMesesState extends State<_TimelineMeses> {
+// KeepAlive (aquí y en Comparar/Detalle): el ListView padre destruye hijos
+// fuera de pantalla y se perdería la selección al volver a scrollear.
+class _TimelineMesesState extends State<_TimelineMeses>
+    with AutomaticKeepAliveClientMixin {
   final _expanded = <String>{};
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final maxTotal = widget.meses.fold(0.0, (m, e) => e.total > m ? e.total : m);
+    final hoy       = nowPeru();
+    final mesActual = claveMes(hoy);
+    final totalPorClave = {for (final m in widget.meses) m.clave: m.total};
 
     return Column(
       children: widget.meses.reversed.map((m) {
@@ -234,6 +241,12 @@ class _TimelineMesesState extends State<_TimelineMeses> {
         final barPct   = maxTotal > 0 ? (m.total / maxTotal).clamp(0.0, 1.0) : 0.0;
         final isOpen   = _expanded.contains(m.clave);
         final hasTop   = m.topDecants.isNotEmpty || m.topCompletos.isNotEmpty;
+        final enCurso  = m.clave == mesActual;
+        final totalAnt = totalPorClave[mesAnteriorClave(m.clave)];
+        final pct      = enCurso || totalAnt == null
+            ? null
+            : variacionPct(m.total, totalAnt);
+        final proyeccion = enCurso ? proyeccionMes(m.total, hoy) : null;
 
         return Container(
           margin: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -335,14 +348,39 @@ class _TimelineMesesState extends State<_TimelineMeses> {
                     ),
                     const SizedBox(height: 4),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        Text(
-                          '${m.numOrdenes} venta${m.numOrdenes != 1 ? 's' : ''}  ·  ${m.totalMl} ml',
-                          style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted, fontSize: 11),
+                        if (enCurso)
+                          const _EnCursoBadge()
+                        else if (pct != null)
+                          _VariacionBadge(pct: pct),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            '${m.numOrdenes} venta${m.numOrdenes != 1 ? 's' : ''}'
+                            '  ·  ${m.totalMl} ml'
+                            '  ·  ticket S/ ${m.ticketPromedio.toStringAsFixed(2)}',
+                            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted, fontSize: 11),
+                            textAlign: TextAlign.end,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
+                    if (proyeccion != null) ...[
+                      const SizedBox(height: 2),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          '≈ S/ ${formatMonto(proyeccion)} a fin de mes',
+                          style: AppTextStyles.bodySmall.copyWith(
+                            color: AppColors.textMuted,
+                            fontSize: 11,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
+                    ],
                     if (hasTop)
                       AnimatedCrossFade(
                         duration: const Duration(milliseconds: 200),
@@ -359,7 +397,7 @@ class _TimelineMesesState extends State<_TimelineMeses> {
                             const SizedBox(height: AppSpacing.sm),
                             if (m.topDecants.isNotEmpty) ...[
                               const _TopMesSubtitulo('Decants'),
-                              ...m.topDecants.asMap().entries.map((e) => _TopPerfumeMesRow(
+                              ...m.topDecants.take(10).toList().asMap().entries.map((e) => _TopPerfumeMesRow(
                                     pos:  e.key + 1,
                                     item: e.value,
                                   )),
@@ -368,7 +406,7 @@ class _TimelineMesesState extends State<_TimelineMeses> {
                               if (m.topDecants.isNotEmpty)
                                 const SizedBox(height: AppSpacing.sm),
                               const _TopMesSubtitulo('Perfumes completos'),
-                              ...m.topCompletos.asMap().entries.map((e) => _TopPerfumeMesRow(
+                              ...m.topCompletos.take(10).toList().asMap().entries.map((e) => _TopPerfumeMesRow(
                                     pos:      e.key + 1,
                                     item:     e.value,
                                     completo: true,
@@ -386,6 +424,68 @@ class _TimelineMesesState extends State<_TimelineMeses> {
       }).toList(),
     );
   }
+}
+
+class _VariacionBadge extends StatelessWidget {
+  const _VariacionBadge({required this.pct});
+  final double pct;
+
+  @override
+  Widget build(BuildContext context) {
+    // Se decide con el valor redondeado que se muestra: -0.3% no debe salir
+    // como "▼ 0%" en rojo.
+    final redondeado = pct.round();
+    final sube  = redondeado > 0;
+    final plano = redondeado == 0;
+    final color = plano
+        ? AppColors.textMuted
+        : sube ? AppColors.stockOk : AppColors.error;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: plano
+            ? AppColors.primaryPale
+            : sube ? AppColors.successSurface : AppColors.errorSurface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!plano)
+            Icon(
+              sube ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+              size: 14,
+              color: color,
+            ),
+          Text(
+            '${redondeado.abs()}%',
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EnCursoBadge extends StatelessWidget {
+  const _EnCursoBadge();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: AppColors.primaryPale,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+        ),
+        child: const Text(
+          'en curso',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primaryDark,
+          ),
+        ),
+      );
 }
 
 class _TopMesSubtitulo extends StatelessWidget {
@@ -517,9 +617,7 @@ class _RankingDistritosSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final list = distritos;
-    if (list.isEmpty) return const SizedBox.shrink();
-
-    final maxPedidos = list.first.pedidos;
+    final maxPedidos = list.isEmpty ? 0 : list.first.pedidos;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -547,12 +645,15 @@ class _RankingDistritosSection extends StatelessWidget {
           ),
         ]),
         const SizedBox(height: AppSpacing.sm),
-        _ExpandableRankedList<DistritoStat>(
-          items: list,
-          paso: 8,
-          itemBuilder: (pos, stat) =>
-              _DistritoRow(pos: pos, stat: stat, maxPedidos: maxPedidos),
-        ),
+        if (list.isEmpty)
+          const _SinDatosPeriodo()
+        else
+          _ExpandableRankedList<DistritoStat>(
+            items: list,
+            paso: 8,
+            itemBuilder: (pos, stat) =>
+                _DistritoRow(pos: pos, stat: stat, maxPedidos: maxPedidos),
+          ),
       ],
     );
   }
@@ -687,6 +788,7 @@ class _RankBadge extends StatelessWidget {
 
 class _ExpandableRankedList<T> extends StatefulWidget {
   const _ExpandableRankedList({
+    super.key,
     required this.items,
     required this.itemBuilder,
     this.paso = 5,
@@ -757,28 +859,34 @@ String _fmtFecha(String fecha) {
   }
 }
 
-// ── Desglose por tamaño / tipo de envío (con filtro de período) ────────────────
+// ── Detalle por período (chips + desglose + top perfumes + distritos) ─────────
 
-class _DesgloseSection extends ConsumerStatefulWidget {
-  const _DesgloseSection();
+class _DetallePeriodoSection extends ConsumerStatefulWidget {
+  const _DetallePeriodoSection();
 
   @override
-  ConsumerState<_DesgloseSection> createState() => _DesgloseSectionState();
+  ConsumerState<_DetallePeriodoSection> createState() =>
+      _DetallePeriodoSectionState();
 }
 
-class _DesgloseSectionState extends ConsumerState<_DesgloseSection> {
+class _DetallePeriodoSectionState
+    extends ConsumerState<_DetallePeriodoSection>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   // 'todo' | 'mes' | 'YYYY-MM'
   String _filtro = 'todo';
-  bool   _porEnvio = false;
+  // Al cambiar de chip la family arranca en loading un instante: se sigue
+  // mostrando el último detalle en vez de parpadear el skeleton.
+  HistoricoPeriodo? _ultimo;
 
   static const _mesesCortos = [
     '', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
     'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
   ];
 
-  String _labelFiltro(String key) {
-    if (key == 'todo') return 'Todo el tiempo';
-    if (key == 'mes')  return 'Este mes';
+  String _labelMes(String key) {
     try {
       final p = key.split('-');
       return '${_mesesCortos[int.parse(p[1])]} ${p[0]}';
@@ -789,9 +897,98 @@ class _DesgloseSectionState extends ConsumerState<_DesgloseSection> {
 
   @override
   Widget build(BuildContext context) {
-    return ref.watch(historicoBackendProvider).when(
-      loading: () => skeletonBox(height: 200, radius: AppSpacing.radiusMd),
-      error: (e, __) => Container(
+    super.build(context);
+    final mesActual = claveMes(nowPeru());
+    final periodo   = _filtro == 'mes' ? mesActual : _filtro;
+    final meses = (ref.watch(mesesDisponiblesProvider).valueOrNull ?? const <String>[])
+        .where((c) => c != mesActual)
+        .toList()
+        .reversed
+        .toList();
+
+    final async = ref.watch(historicoPeriodoProvider(periodo));
+    if (async.hasValue) _ultimo = async.value;
+    final detalle = async.valueOrNull ?? _ultimo;
+
+    final Widget contenido;
+    if (async.hasError && !async.isLoading) {
+      contenido = _DetalleError(
+        onRetry: () => ref.invalidate(historicoBackendProvider),
+      );
+    } else if (detalle == null) {
+      contenido = skeletonBox(height: 200, radius: AppSpacing.radiusMd);
+    } else {
+      contenido = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _DesgloseView(
+            tamanios: detalle.desgloseTamanio,
+            envios:   detalle.desgloseEnvio,
+          ),
+          _TopPerfumesSection(
+            decants:   detalle.topDecants,
+            completos: detalle.topCompletos,
+            todos:     detalle.topTodos,
+          ),
+          _RankingDistritosSection(distritos: detalle.distritos),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(color: AppColors.primaryLight),
+        const SizedBox(height: AppSpacing.sm),
+        Row(
+          children: [
+            const Icon(Icons.filter_list_rounded,
+                size: 16, color: AppColors.textPrimary),
+            const SizedBox(width: 6),
+            Text('Detalle por período',
+                style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _FiltroChip(
+                label:    'Todo el tiempo',
+                selected: _filtro == 'todo',
+                onTap:    () => setState(() => _filtro = 'todo'),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              _FiltroChip(
+                label:    'Este mes',
+                selected: _filtro == 'mes',
+                onTap:    () => setState(() => _filtro = 'mes'),
+              ),
+              ...meses.map((m) => Padding(
+                    padding: const EdgeInsets.only(left: AppSpacing.xs),
+                    child: _FiltroChip(
+                      label:    _labelMes(m),
+                      selected: _filtro == m,
+                      onTap:    () => setState(() => _filtro = m),
+                    ),
+                  )),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        contenido,
+      ],
+    );
+  }
+}
+
+class _DetalleError extends StatelessWidget {
+  const _DetalleError({required this.onRetry});
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(AppSpacing.md),
         decoration: BoxDecoration(
           color: AppColors.errorSurface,
@@ -804,12 +1001,12 @@ class _DesgloseSectionState extends ConsumerState<_DesgloseSection> {
             const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: Text(
-                'No se pudo cargar el desglose por tamaño/envío',
+                'No se pudo cargar el detalle del período',
                 style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
               ),
             ),
             TextButton(
-              onPressed: () => ref.invalidate(historicoBackendProvider),
+              onPressed: onRetry,
               style: TextButton.styleFrom(
                 foregroundColor: AppColors.error,
                 padding: EdgeInsets.zero,
@@ -819,186 +1016,155 @@ class _DesgloseSectionState extends ConsumerState<_DesgloseSection> {
             ),
           ],
         ),
-      ),
-      data: (data) {
-        final now       = nowPeru();
-        final mesActual =
-            '${now.year}-${now.month.toString().padLeft(2, '0')}';
-        final porMes = (data['por_mes'] as List<dynamic>? ?? [])
-            .cast<Map<String, dynamic>>();
+      );
+}
 
-        final meses = porMes
-            .map((m) => m['clave'] as String)
-            .where((clave) => clave != mesActual)
-            .toList()
-          ..sort((a, b) => b.compareTo(a));
+class _SinDatosPeriodo extends StatelessWidget {
+  const _SinDatosPeriodo([this.texto = 'Sin ventas en este período']);
+  final String texto;
 
-        List<dynamic> raw;
-        final campoTotal = _porEnvio ? 'tipos_envio_total' : 'tamanios_total';
-        final campoMes   = _porEnvio ? 'tipos_envio'       : 'tamanios';
-        if (_filtro == 'todo') {
-          raw = data[campoTotal] as List<dynamic>? ?? [];
-        } else {
-          final clave = _filtro == 'mes' ? mesActual : _filtro;
-          final mes = porMes.cast<Map<String, dynamic>?>().firstWhere(
-                (m) => m?['clave'] == clave,
-                orElse: () => null,
-              );
-          raw = mes?[campoMes] as List<dynamic>? ?? [];
-        }
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+          child: Text(
+            texto,
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
+          ),
+        ),
+      );
+}
 
-        final items = _porEnvio ? tiposEnvioDesglose(raw) : tamaniosDesglose(raw);
-        final totalCount = items.fold(0, (s, t) => s + t.cantidad);
+ButtonStyle _segmentStyle() => SegmentedButton.styleFrom(
+      backgroundColor:         AppColors.background,
+      foregroundColor:         AppColors.textMuted,
+      selectedForegroundColor: AppColors.primaryDark,
+      selectedBackgroundColor: AppColors.primaryPale,
+      side: const BorderSide(color: AppColors.primaryLight),
+      textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+      visualDensity: VisualDensity.compact,
+    );
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+// ── Desglose por tamaño / tipo de envío ───────────────────────────────────────
+
+class _DesgloseView extends StatefulWidget {
+  const _DesgloseView({required this.tamanios, required this.envios});
+  final List<DesgloseItem> tamanios;
+  final List<DesgloseItem> envios;
+
+  @override
+  State<_DesgloseView> createState() => _DesgloseViewState();
+}
+
+class _DesgloseViewState extends State<_DesgloseView> {
+  bool _porEnvio = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final items      = _porEnvio ? widget.envios : widget.tamanios;
+    final totalCount = items.fold(0, (s, t) => s + t.cantidad);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Icon(
-                  _porEnvio ? Icons.local_shipping_outlined : Icons.water_drop_outlined,
-                  size: 16, color: AppColors.textPrimary,
-                ),
-                const SizedBox(width: 6),
-                Text('Ventas por ${_porEnvio ? 'tipo de envío' : 'tamaño'}',
-                    style: AppTextStyles.heading2.copyWith(fontSize: 15)),
-              ],
+            Icon(
+              _porEnvio ? Icons.local_shipping_outlined : Icons.water_drop_outlined,
+              size: 16, color: AppColors.textPrimary,
             ),
-            const SizedBox(height: AppSpacing.sm),
-
-            // ── Toggle tamaño / tipo de envío ────────────────────────────
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(
-                  value: false,
-                  icon: Icon(Icons.water_drop_outlined, size: 14),
-                  label: Text('Tamaño'),
-                ),
-                ButtonSegment(
-                  value: true,
-                  icon: Icon(Icons.local_shipping_outlined, size: 14),
-                  label: Text('Envío'),
-                ),
-              ],
-              selected: {_porEnvio},
-              onSelectionChanged: (s) => setState(() => _porEnvio = s.first),
-              style: SegmentedButton.styleFrom(
-                backgroundColor:         AppColors.background,
-                foregroundColor:         AppColors.textMuted,
-                selectedForegroundColor: AppColors.primaryDark,
-                selectedBackgroundColor: AppColors.primaryPale,
-                side: const BorderSide(color: AppColors.primaryLight),
-                textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                visualDensity: VisualDensity.compact,
+            const SizedBox(width: 6),
+            Text('Ventas por ${_porEnvio ? 'tipo de envío' : 'tamaño'}',
+                style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(
+              value: false,
+              icon: Icon(Icons.water_drop_outlined, size: 14),
+              label: Text('Tamaño'),
+            ),
+            ButtonSegment(
+              value: true,
+              icon: Icon(Icons.local_shipping_outlined, size: 14),
+              label: Text('Envío'),
+            ),
+          ],
+          selected: {_porEnvio},
+          onSelectionChanged: (s) => setState(() => _porEnvio = s.first),
+          style: _segmentStyle(),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        if (items.isEmpty)
+          const _SinDatosPeriodo()
+        else
+          ...items.map((it) {
+            final pct = totalCount > 0 ? it.cantidad / totalCount : 0.0;
+            return Container(
+              margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color:        AppColors.surface,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                border:       Border.all(color: AppColors.primaryLight),
               ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-
-            // ── Chips de período ──────────────────────────────────────────
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
+              child: Column(
                 children: [
-                  _FiltroChip(
-                    label:    'Todo el tiempo',
-                    selected: _filtro == 'todo',
-                    onTap:    () => setState(() => _filtro = 'todo'),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  _FiltroChip(
-                    label:    'Este mes',
-                    selected: _filtro == 'mes',
-                    onTap:    () => setState(() => _filtro = 'mes'),
-                  ),
-                  ...meses.map((m) => Padding(
-                        padding: const EdgeInsets.only(left: AppSpacing.xs),
-                        child: _FiltroChip(
-                          label:    _labelFiltro(m),
-                          selected: _filtro == m,
-                          onTap:    () => setState(() => _filtro = m),
-                        ),
-                      )),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-
-            if (items.isEmpty)
-              Center(
-                child: Text(
-                  'Sin ventas en este período',
-                  style: AppTextStyles.bodySmall
-                      .copyWith(color: AppColors.textMuted),
-                ),
-              )
-            else
-              ...items.map((it) {
-                final pct = totalCount > 0 ? it.cantidad / totalCount : 0.0;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  decoration: BoxDecoration(
-                    color:        AppColors.surface,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                    border:       Border.all(color: AppColors.primaryLight),
-                  ),
-                  child: Column(
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            it.label,
-                            style: AppTextStyles.body.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color:      AppColors.textPrimary,
-                              fontSize:   15,
-                            ),
-                          ),
-                          Text(
-                            '${it.cantidad} venta${it.cantidad != 1 ? 's' : ''}'
-                            ' — S/ ${it.total.toStringAsFixed(2)}',
-                            style: AppTextStyles.bodySmall,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          height: 8,
-                          child: Stack(children: [
-                            Container(color: AppColors.primaryPale),
-                            FractionallySizedBox(
-                              widthFactor: pct,
-                              child: Container(
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(colors: [
-                                    AppColors.primary,
-                                    AppColors.primaryDark,
-                                  ]),
-                                ),
-                              ),
-                            ),
-                          ]),
+                      Text(
+                        it.label,
+                        style: AppTextStyles.body.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color:      AppColors.textPrimary,
+                          fontSize:   15,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          '${(pct * 100).toStringAsFixed(1)}% del total',
-                          style: AppTextStyles.bodySmall
-                              .copyWith(color: AppColors.primary),
-                        ),
+                      Text(
+                        '${it.cantidad} venta${it.cantidad != 1 ? 's' : ''}'
+                        ' — S/ ${it.total.toStringAsFixed(2)}',
+                        style: AppTextStyles.bodySmall,
                       ),
                     ],
                   ),
-                );
-              }),
-          ],
-        );
-      },
+                  const SizedBox(height: AppSpacing.sm),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      height: 8,
+                      child: Stack(children: [
+                        Container(color: AppColors.primaryPale),
+                        FractionallySizedBox(
+                          widthFactor: pct,
+                          child: Container(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(colors: [
+                                AppColors.primary,
+                                AppColors.primaryDark,
+                              ]),
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      '${(pct * 100).toStringAsFixed(1)}% del total',
+                      style: AppTextStyles.bodySmall
+                          .copyWith(color: AppColors.primary),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
     );
   }
 }
@@ -1043,9 +1209,17 @@ class _FiltroChip extends StatelessWidget {
 
 // ── Top perfumes ──────────────────────────────────────────────────────────────
 
+enum _TopTipo { decants, completos, todos }
+
 class _TopPerfumesSection extends StatefulWidget {
-  const _TopPerfumesSection({required this.masVendidos});
-  final List<TopPerfume> masVendidos;
+  const _TopPerfumesSection({
+    required this.decants,
+    required this.completos,
+    required this.todos,
+  });
+  final List<TopPerfume> decants;
+  final List<TopPerfume> completos;
+  final List<TopPerfume> todos;
 
   @override
   State<_TopPerfumesSection> createState() => _TopPerfumesSectionState();
@@ -1053,7 +1227,9 @@ class _TopPerfumesSection extends StatefulWidget {
 
 class _TopPerfumesSectionState extends State<_TopPerfumesSection> {
   final _buscarCtrl = TextEditingController();
-  String _query = '';
+  String   _query = '';
+  _TopTipo _tipo  = _TopTipo.decants;
+  TopOrden _orden = TopOrden.volumen;
 
   @override
   void dispose() {
@@ -1063,12 +1239,18 @@ class _TopPerfumesSectionState extends State<_TopPerfumesSection> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.masVendidos.isEmpty) return const SizedBox.shrink();
+    final esCompletos = _tipo == _TopTipo.completos;
+    final base = switch (_tipo) {
+      _TopTipo.decants   => widget.decants,
+      _TopTipo.completos => widget.completos,
+      _TopTipo.todos     => widget.todos,
+    };
+    final ordenados = ordenarTop(base, _orden, completos: esCompletos);
 
     final q = _query.trim().toLowerCase();
     final filtrados = q.isEmpty
-        ? widget.masVendidos
-        : widget.masVendidos
+        ? ordenados
+        : ordenados
             .where((p) =>
                 p.nombre.toLowerCase().contains(q) ||
                 p.marca.toLowerCase().contains(q))
@@ -1083,67 +1265,92 @@ class _TopPerfumesSectionState extends State<_TopPerfumesSection> {
             const Icon(Icons.emoji_events_rounded,
                 size: 16, color: AppColors.textPrimary),
             const SizedBox(width: 6),
-            Text('Perfumes más vendidos',
-                style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+            Expanded(
+              child: Text('Perfumes más vendidos',
+                  style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+            ),
+            SegmentedButton<TopOrden>(
+              segments: [
+                ButtonSegment(
+                  value: TopOrden.volumen,
+                  label: Text(esCompletos ? 'frascos' : 'ml'),
+                ),
+                const ButtonSegment(value: TopOrden.soles, label: Text('S/')),
+              ],
+              selected: {_orden},
+              showSelectedIcon: false,
+              onSelectionChanged: (s) => setState(() => _orden = s.first),
+              style: _segmentStyle(),
+            ),
           ],
         ),
         const SizedBox(height: AppSpacing.sm),
-        TextField(
-          controller: _buscarCtrl,
-          onChanged: (v) => setState(() => _query = v),
-          style: AppTextStyles.bodySmall,
-          decoration: InputDecoration(
-            hintText: 'Buscar perfume o marca...',
-            hintStyle: AppTextStyles.bodySmall
-                .copyWith(color: AppColors.textMuted),
-            isDense: true,
-            filled: true,
-            fillColor: AppColors.background,
-            prefixIcon: const Icon(Icons.search_rounded,
-                size: 18, color: AppColors.textMuted),
-            suffixIcon: q.isEmpty
-                ? null
-                : IconButton(
-                    icon: const Icon(Icons.close_rounded,
-                        size: 16, color: AppColors.textMuted),
-                    onPressed: () => setState(() {
-                      _buscarCtrl.clear();
-                      _query = '';
-                    }),
-                  ),
-            contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12, vertical: 8),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-              borderSide: const BorderSide(color: AppColors.primaryLight),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-              borderSide: const BorderSide(color: AppColors.primaryLight),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-              borderSide: const BorderSide(color: AppColors.primary),
-            ),
-          ),
+        SegmentedButton<_TopTipo>(
+          segments: const [
+            ButtonSegment(value: _TopTipo.decants,   label: Text('Decants')),
+            ButtonSegment(value: _TopTipo.completos, label: Text('Completos')),
+            ButtonSegment(value: _TopTipo.todos,     label: Text('Todos')),
+          ],
+          selected: {_tipo},
+          showSelectedIcon: false,
+          onSelectionChanged: (s) => setState(() => _tipo = s.first),
+          style: _segmentStyle(),
         ),
         const SizedBox(height: AppSpacing.sm),
-        if (filtrados.isEmpty)
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-              child: Text(
-                'Sin resultados para "$q"',
-                style: AppTextStyles.bodySmall
-                    .copyWith(color: AppColors.textMuted),
+        if (base.isNotEmpty) ...[
+          TextField(
+            controller: _buscarCtrl,
+            onChanged: (v) => setState(() => _query = v),
+            style: AppTextStyles.bodySmall,
+            decoration: InputDecoration(
+              hintText: 'Buscar perfume o marca...',
+              hintStyle: AppTextStyles.bodySmall
+                  .copyWith(color: AppColors.textMuted),
+              isDense: true,
+              filled: true,
+              fillColor: AppColors.background,
+              prefixIcon: const Icon(Icons.search_rounded,
+                  size: 18, color: AppColors.textMuted),
+              suffixIcon: q.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close_rounded,
+                          size: 16, color: AppColors.textMuted),
+                      onPressed: () => setState(() {
+                        _buscarCtrl.clear();
+                        _query = '';
+                      }),
+                    ),
+              contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12, vertical: 8),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                borderSide: const BorderSide(color: AppColors.primaryLight),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                borderSide: const BorderSide(color: AppColors.primaryLight),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                borderSide: const BorderSide(color: AppColors.primary),
               ),
             ),
-          )
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        if (base.isEmpty)
+          const _SinDatosPeriodo()
+        else if (filtrados.isEmpty)
+          _SinDatosPeriodo('Sin resultados para "$q"')
         else
           _ExpandableRankedList<TopPerfume>(
+            // Nueva lista (tipo/orden) → vuelve a la primera página.
+            key: ValueKey('$_tipo-$_orden'),
             items: filtrados,
             paso: 5,
-            itemBuilder: (pos, item) => _TopPerfumeRow(pos: pos, item: item),
+            itemBuilder: (pos, item) =>
+                _TopPerfumeRow(pos: pos, item: item, completo: esCompletos),
           ),
       ],
     );
@@ -1151,9 +1358,11 @@ class _TopPerfumesSectionState extends State<_TopPerfumesSection> {
 }
 
 class _TopPerfumeRow extends StatelessWidget {
-  const _TopPerfumeRow({required this.pos, required this.item});
+  const _TopPerfumeRow({required this.pos, required this.item, this.completo = false});
   final int        pos;
   final TopPerfume item;
+  // Completos muestran frascos vendidos en vez de ml.
+  final bool       completo;
 
   @override
   Widget build(BuildContext context) {
@@ -1195,7 +1404,10 @@ class _TopPerfumeRow extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppColors.primaryLight),
                 ),
-                child: Text('${item.totalMl}ml',
+                child: Text(
+                    completo
+                        ? '${item.cantidad} frasco${item.cantidad != 1 ? 's' : ''}'
+                        : '${item.totalMl}ml',
                     style: AppTextStyles.bodySmall.copyWith(
                         fontWeight: FontWeight.w700,
                         color: AppColors.textPrimary)),
@@ -1224,12 +1436,17 @@ class _ComparaMesesSection extends ConsumerStatefulWidget {
       _ComparaMesesSectionState();
 }
 
-class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection> {
+class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection>
+    with AutomaticKeepAliveClientMixin {
   String? _mes1;
   String? _mes2;
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final meses    = ref.watch(mesesDisponiblesProvider).valueOrNull ?? [];
     final statsMap = ref.watch(mesStatsMapProvider).valueOrNull ?? {};
 
@@ -1241,6 +1458,11 @@ class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection> {
       if (_mes2 == null || !meses.contains(_mes2)) {
         _mes2 = meses.length >= 2 ? meses[meses.length - 2] : meses.last;
       }
+    }
+
+    String label(String clave) {
+      final l = statsMap[clave]?.label ?? '';
+      return l.isEmpty ? clave : l;
     }
 
     return Column(
@@ -1273,15 +1495,26 @@ class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection> {
                   label: 'Mes 1',
                   value: _mes1,
                   meses: meses,
+                  labelDe: label,
                   onChanged: (v) => setState(() => _mes1 = v),
                 ),
               ),
-              const SizedBox(width: AppSpacing.sm),
+              IconButton(
+                tooltip: 'Intercambiar meses',
+                icon: const Icon(Icons.swap_horiz_rounded,
+                    color: AppColors.primary),
+                onPressed: () => setState(() {
+                  final t = _mes1;
+                  _mes1 = _mes2;
+                  _mes2 = t;
+                }),
+              ),
               Expanded(
                 child: _MesDropdown(
                   label: 'Mes 2',
                   value: _mes2,
                   meses: meses,
+                  labelDe: label,
                   onChanged: (v) => setState(() => _mes2 = v),
                 ),
               ),
@@ -1291,18 +1524,16 @@ class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection> {
           if (_mes1 != null && _mes2 != null) ...[
             Row(
               children: [
-                Expanded(child: _MesCard(mes: _mes1!, stats: statsMap[_mes1])),
+                Expanded(child: _MesCard(mes: label(_mes1!), stats: statsMap[_mes1])),
                 const SizedBox(width: AppSpacing.sm),
-                Expanded(child: _MesCard(mes: _mes2!, stats: statsMap[_mes2])),
+                Expanded(child: _MesCard(mes: label(_mes2!), stats: statsMap[_mes2])),
               ],
             ),
-            if (statsMap[_mes1] != null &&
-                statsMap[_mes2] != null &&
-                statsMap[_mes2]!.total > 0) ...[
+            if (statsMap[_mes1] != null && statsMap[_mes2] != null) ...[
               const SizedBox(height: AppSpacing.sm),
               _DiferenciaBanner(
-                mes1:  _mes1!,
-                mes2:  _mes2!,
+                mes1:  label(_mes1!),
+                mes2:  label(_mes2!),
                 stat1: statsMap[_mes1]!,
                 stat2: statsMap[_mes2]!,
               ),
@@ -1319,11 +1550,13 @@ class _MesDropdown extends StatelessWidget {
     required this.label,
     required this.value,
     required this.meses,
+    required this.labelDe,
     required this.onChanged,
   });
   final String              label;
   final String?             value;
   final List<String>        meses;
+  final String Function(String clave) labelDe;
   final ValueChanged<String?> onChanged;
 
   @override
@@ -1356,7 +1589,7 @@ class _MesDropdown extends StatelessWidget {
           items: meses
               .map((m) => DropdownMenuItem(
                     value: m,
-                    child: Text(m, style: AppTextStyles.bodySmall),
+                    child: Text(labelDe(m), style: AppTextStyles.bodySmall),
                   ))
               .toList(),
           onChanged: onChanged,
@@ -1411,51 +1644,95 @@ class _DiferenciaBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final diff     = stat1.total - stat2.total;
-    final pct      = diff / stat2.total * 100;
-    final positivo = diff >= 0;
-    final color    = positivo ? AppColors.stockOk : AppColors.error;
-    final bgColor  = positivo ? AppColors.successSurface : AppColors.errorSurface;
-    final borde    = positivo
-        ? AppColors.stockOk.withValues(alpha: 0.35)
-        : AppColors.error.withValues(alpha: 0.25);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: bgColor,
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-        border: Border.all(color: borde),
+        border: Border.all(color: AppColors.primaryLight),
       ),
       child: Column(
         children: [
-          Text('Diferencia',
+          Text('Diferencia · $mes1 vs $mes2',
               style: AppTextStyles.bodySmall.copyWith(
                   color: AppColors.textMuted,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.8)),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                positivo
-                    ? Icons.trending_up_rounded
-                    : Icons.trending_down_rounded,
-                size: 18,
-                color: color,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                'S/ ${diff.abs().toStringAsFixed(2)}'
-                ' (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%)',
-                style: AppTextStyles.price.copyWith(color: color, fontSize: 18),
-              ),
-            ],
+          const SizedBox(height: AppSpacing.sm),
+          _DiferenciaFila(
+            etiqueta:  'Ingresos',
+            actual:    stat1.total,
+            anterior:  stat2.total,
+            formato:   (v) => 'S/ ${v.toStringAsFixed(2)}',
+            destacada: true,
           ),
-          Text('$mes1 vs $mes2',
-              style:
-                  AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted)),
+          _DiferenciaFila(
+            etiqueta: 'Ventas',
+            actual:   stat1.numOrdenes.toDouble(),
+            anterior: stat2.numOrdenes.toDouble(),
+            formato:  (v) => v.toStringAsFixed(0),
+          ),
+          _DiferenciaFila(
+            etiqueta: 'Ticket promedio',
+            actual:   stat1.ticketPromedio,
+            anterior: stat2.ticketPromedio,
+            formato:  (v) => 'S/ ${v.toStringAsFixed(2)}',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiferenciaFila extends StatelessWidget {
+  const _DiferenciaFila({
+    required this.etiqueta,
+    required this.actual,
+    required this.anterior,
+    required this.formato,
+    this.destacada = false,
+  });
+  final String etiqueta;
+  final double actual;
+  final double anterior;
+  final String Function(double) formato;
+  final bool   destacada;
+
+  @override
+  Widget build(BuildContext context) {
+    final diff  = actual - anterior;
+    // % sobre el Mes 2; sin base (0) solo se muestra la diferencia absoluta.
+    final pct   = variacionPct(actual, anterior);
+    final igual = diff == 0;
+    final color = igual
+        ? AppColors.textMuted
+        : diff > 0 ? AppColors.stockOk : AppColors.error;
+    final valorStyle = destacada
+        ? AppTextStyles.price.copyWith(color: color, fontSize: 18)
+        : AppTextStyles.bodySmall.copyWith(color: color, fontWeight: FontWeight.w700);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(etiqueta,
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: AppColors.textSecondary)),
+          ),
+          if (!igual)
+            Icon(
+              diff > 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+              size: destacada ? 18 : 14,
+              color: color,
+            ),
+          const SizedBox(width: 4),
+          Text(
+            '${diff > 0 ? '+' : diff < 0 ? '−' : ''}${formato(diff.abs())}'
+            '${pct != null ? ' (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%)' : ''}',
+            style: valorStyle,
+          ),
         ],
       ),
     );

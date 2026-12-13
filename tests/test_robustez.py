@@ -230,3 +230,36 @@ def test_estado_vacio_no_cuenta_en_ninguna_metrica():
     assert resumen["hoy"]["ventas"] == 1 and resumen["mes"]["total"] == 10.0
     assert historico["total_ventas"] == 1 and historico["total_ingresos"] == 10.0
     assert clientes[0]["total_compras"] == 1 and clientes[0]["total_gastado"] == 10.0
+
+
+# ── 11. fecha de venta validada; health en UTC con zona ──────────────────────
+
+from backend.api.models import VentaRequest
+
+
+def _venta(fecha):
+    return VentaRequest(
+        comprador="Ana", celular="987654321", direccion="Av 1", tipo_envio="Shalom",
+        fecha=fecha,
+        items=[{"perfume": "P", "marca": "M", "id_perfume": "1", "ml": 5,
+                "precio": 10.0, "metodo": "Yape"}],
+    )
+
+
+def test_fecha_iso_valida_se_mantiene_como_texto():
+    v = _venta("2026-12-13")
+    assert v.fecha == "2026-12-13"
+    # va directo a la fila de Sheets: debe seguir siendo str
+    assert isinstance(v.model_dump()["fecha"], str)
+
+
+@pytest.mark.parametrize("mala", ["13/12/2026", "2026-13-01", "hoy", "", "2026-12-13T10:00:00"])
+def test_fecha_invalida_rechazada(mala):
+    with pytest.raises(ValidationError):
+        _venta(mala)
+
+
+def test_health_timestamp_utc():
+    from backend.api.main import health
+    ts = health()["timestamp"]
+    assert ts.endswith("Z") and "+00:00" not in ts

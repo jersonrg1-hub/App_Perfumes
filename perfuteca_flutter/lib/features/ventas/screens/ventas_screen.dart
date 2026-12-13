@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
@@ -50,19 +52,23 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
     ref.invalidate(porAgradecerProvider);
     ref.invalidate(cotizacionesHoyProvider);
     ref.invalidate(cotizacionesDelDiaProvider);
+    // Catálogo en segundo plano: refresh() invalida el cache del backend
+    // (Sheets → API, hasta 30min TTL) — sin esto, perfumes agregados en
+    // Sheets no aparecían en el selector de Paso 2 de cotización. loadAll()
+    // trae el resto de páginas para el buscador. No se espera: recargar el
+    // catálogo completo es lo más lento y retenía el spinner aunque ventas
+    // ya estuvieran al día. Sus errores los muestra el propio catálogo.
+    final catalogoNotifier = ref.read(catalogoProvider.notifier);
+    unawaited(catalogoNotifier
+        .refresh()
+        .then((_) => catalogoNotifier.loadAll())
+        .catchError((_) {}));
     var ok = true;
     try {
-      final catalogoNotifier = ref.read(catalogoProvider.notifier);
       await Future.wait([
         ref.read(pendientesProvider.future),
         ref.read(porAgradecerProvider.future),
         ref.read(cotizacionesHoyProvider.future),
-        // refresh() invalida el cache del backend (Sheets → API, hasta 30min
-        // TTL) antes de recargar — sin esto, perfumes agregados en Sheets no
-        // aparecían en el selector de Paso 2 de cotización hasta que el TTL
-        // expirara solo. loadAll() después trae el resto de páginas, para
-        // que el buscador de Paso 2 filtre sobre el catálogo completo.
-        catalogoNotifier.refresh().then((_) => catalogoNotifier.loadAll()),
       ]);
     } catch (_) {
       // el error específico ya se muestra en cada pantalla vía AsyncError;

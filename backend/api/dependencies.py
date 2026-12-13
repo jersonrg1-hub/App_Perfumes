@@ -162,6 +162,43 @@ def invalidar_cache_ventas() -> None:
     logger.debug("Cache ventas invalidado")
 
 
+def parchear_cache_ventas(
+    filas_sheet: list[int],
+    cambios: Optional[dict[str, object]] = None,
+    *,
+    eliminar: bool = False,
+) -> None:
+    """Aplica al caché de ventas el mismo cambio ya escrito en Sheets, en vez
+    de invalidarlo: la siguiente lectura (pendientes, agradecer, historial,
+    stats) sale de memoria en lugar de releer la hoja entera (~1-3 s).
+
+    Copy-on-write — un df ya entregado a otra request no cambia. `eliminar`
+    quita las filas (anuladas: fetch_sales las excluye). Si el caché no está
+    cargado no hace nada; si falta alguna columna, invalida (fallback seguro).
+    """
+    with _lock_ventas:
+        try:
+            df = _cache_ventas[_K]
+        except KeyError:
+            return
+        if df.empty or "fila_sheet" not in df.columns:
+            _cache_ventas.clear()
+            return
+        mask = df["fila_sheet"].isin([int(f) for f in filas_sheet])
+        if eliminar:
+            nuevo = df[~mask].reset_index(drop=True)
+        else:
+            cambios = cambios or {}
+            if any(col not in df.columns for col in cambios):
+                _cache_ventas.clear()
+                return
+            nuevo = df.copy()
+            for col, valor in cambios.items():
+                nuevo.loc[mask, col] = valor
+        _cache_ventas[_K] = nuevo
+    logger.debug("Cache ventas parchado (%d filas)", int(mask.sum()))
+
+
 def get_cotizaciones_cached(repo: SheetsRepository) -> pd.DataFrame:
     """Cotizaciones desde cache (TTL 5 min) o recarga desde Sheets si expiró."""
     with _lock_cotizaciones:

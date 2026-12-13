@@ -19,7 +19,7 @@ import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/features/ventas/providers/cotizaciones_hoy_provider.dart'
     show cotizacionesHoyProvider;
-import 'package:perfuteca/features/estadisticas/screens/cotizaciones_tab.dart'
+import 'package:perfuteca/features/estadisticas/providers/cotizaciones_14d_provider.dart'
     show cotizaciones14dProvider;
 import 'package:perfuteca/models/cotizacion.dart';
 import 'package:perfuteca/models/perfume.dart';

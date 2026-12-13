@@ -133,11 +133,11 @@ class _AnalisisTabState extends ConsumerState<AnalisisTab>
       // ── Resumen de stock ─────────────────────────────────────
       Row(children: [
         Expanded(child: _StockChip(label: 'Total',   valor: '${todos.length}', color: AppColors.primaryPale,         textColor: AppColors.textPrimary)),
-        const SizedBox(width: 6),
+        const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
         Expanded(child: _StockChip(label: 'Crítico', valor: '$criticos',        color: AppColors.errorSurface,   textColor: AppColors.stockCritical)),
-        const SizedBox(width: 6),
+        const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
         Expanded(child: _StockChip(label: 'Bajo',    valor: '$bajos',           color: AppColors.warningSurface, textColor: AppColors.stockLow)),
-        const SizedBox(width: 6),
+        const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
         Expanded(child: _StockChip(label: 'OK',      valor: '$ok',              color: AppColors.successSurface, textColor: AppColors.stockOk)),
       ]),
       const SizedBox(height: AppSpacing.sm),
@@ -191,7 +191,7 @@ class _AnalisisTabState extends ConsumerState<AnalisisTab>
                 isDense: true,
                 filled: true,
                 fillColor: AppColors.background,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                   borderSide: const BorderSide(color: AppColors.primaryLight),
@@ -223,7 +223,7 @@ class _AnalisisTabState extends ConsumerState<AnalisisTab>
                 isDense: true,
                 filled: true,
                 fillColor: AppColors.background,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                   borderSide: const BorderSide(color: AppColors.primaryLight),
@@ -334,20 +334,15 @@ class _StockChip extends StatelessWidget {
         children: [
           Text(
             label,
-            style: AppTextStyles.bodySmall.copyWith(
+            style: AppTextStyles.caption.copyWith(
               color:      textColor,
               fontWeight: FontWeight.w600,
-              fontSize:   11,
             ),
             textAlign: TextAlign.center,
           ),
           Text(
             valor,
-            style: AppTextStyles.body.copyWith(
-              color:      textColor,
-              fontWeight: FontWeight.w700,
-              fontSize:   20,
-            ),
+            style: AppTextStyles.metricValue.copyWith(color: textColor),
             textAlign: TextAlign.center,
           ),
         ],
@@ -408,12 +403,7 @@ class _StockRow extends StatelessWidget {
                   children: [
                     Text(
                       perfume.marca.toUpperCase(),
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color:         AppColors.primary,
-                        fontWeight:    FontWeight.w700,
-                        fontSize:      10,
-                        letterSpacing: 0.8,
-                      ),
+                      style: AppTextStyles.notasLabel.copyWith(letterSpacing: 0.8),
                     ),
                     Text(
                       perfume.nombre,
@@ -432,7 +422,7 @@ class _StockRow extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xs),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
             child: SizedBox(
               height: 6,
               child: Stack(
@@ -477,7 +467,7 @@ class _StockSkeleton extends StatelessWidget {
           children: [
             Row(children: List.generate(4, (i) => Expanded(
               child: Container(
-                margin: EdgeInsets.only(right: i < 3 ? 6 : 0),
+                margin: EdgeInsets.only(right: i < 3 ? AppSpacing.xs + AppSpacing.xxs : 0),
                 height: 64,
                 decoration: BoxDecoration(
                   color: AppColors.surface,
@@ -541,7 +531,7 @@ class _StockBadge extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xxs),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
@@ -550,7 +540,7 @@ class _StockBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.circle, size: 7, color: fg),
-          const SizedBox(width: 4),
+          const SizedBox(width: AppSpacing.xs),
           Text(
             '${stock.toStringAsFixed(0)} ml',
             style: AppTextStyles.bodySmall.copyWith(

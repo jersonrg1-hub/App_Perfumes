@@ -12,11 +12,6 @@ import 'package:perfuteca/theme/app_text_styles.dart';
 import 'package:perfuteca/widgets/common/app_error_widget.dart';
 import 'package:shimmer/shimmer.dart';
 
-const _meses = [
-  '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
-];
-
 class ResumenTab extends ConsumerStatefulWidget {
   const ResumenTab({super.key});
 
@@ -159,7 +154,11 @@ class _ResumenBodyState extends ConsumerState<_ResumenBody>
         const _SeccionLabel('Esta semana', icono: Icons.calendar_view_week_rounded),
         const SizedBox(height: AppSpacing.sm),
         semana.when(
-          loading: () => _skeletonBox(h: 100),
+          loading: () => Shimmer.fromColors(
+            baseColor: AppColors.primaryLight,
+            highlightColor: AppColors.surface,
+            child: skeletonBox(height: 108, radius: AppSpacing.radiusMd),
+          ),
           error:   (_, __) => _SeccionError(
             mensaje: 'No se pudo cargar la semana',
             onRetry: () => ref.invalidate(semanaStatsProvider),
@@ -240,14 +239,6 @@ class _ResumenBodyState extends ConsumerState<_ResumenBody>
   }
 }
 
-Widget _skeletonBox({required double h, double r = 8}) => Container(
-  height: h,
-  decoration: BoxDecoration(
-    color: AppColors.primaryLight,
-    borderRadius: BorderRadius.circular(r),
-  ),
-);
-
 // ── Hero card del mes ─────────────────────────────────────────────────────────
 
 class _HeroMesCard extends StatelessWidget {
@@ -263,7 +254,7 @@ class _HeroMesCard extends StatelessWidget {
     final hayPrevio  = comparable > 0;
     final subiendo   = variacion >= 0;
     final adelante   = s.totalMes >= comparable;
-    final mesPrevio  = _meses[now.month == 1 ? 12 : now.month - 1];
+    final mesPrevio  = mesesLargos[now.month == 1 ? 12 : now.month - 1];
     // Mismo corte que el backend: min(día de hoy, días del mes pasado).
     // DateTime(y, m, 0) = último día del mes anterior.
     final diasMesPrevio = DateTime(now.year, now.month, 0).day;
@@ -288,7 +279,7 @@ class _HeroMesCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Text(
-                '${_meses[now.month].toUpperCase()} ${now.year}',
+                '${mesesLargos[now.month].toUpperCase()} ${now.year}',
                 style: AppTextStyles.eyebrow,
               ),
               const Spacer(),
@@ -309,8 +300,8 @@ class _HeroMesCard extends StatelessWidget {
           DefaultTextStyle(
             style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w500),
             child: Wrap(
-              spacing: 14,
-              runSpacing: 4,
+              spacing: AppSpacing.md,
+              runSpacing: AppSpacing.xs,
               children: [
                 StatChip(Icons.receipt_long_rounded,
                     '${s.ventasMes} venta${s.ventasMes != 1 ? 's' : ''}'),
@@ -365,7 +356,7 @@ class _HeroMesCard extends StatelessWidget {
                 if (adelante) ...[
                   const Icon(Icons.check_circle_rounded,
                       size: 11, color: AppColors.stockOk),
-                  const SizedBox(width: 3),
+                  const SizedBox(width: AppSpacing.xxs),
                   Text(
                     parcial ? 'Vas por delante' : 'Objetivo superado',
                     style: AppTextStyles.micro.copyWith(
@@ -396,7 +387,7 @@ class _BadgeVariacion extends StatelessWidget {
     final signo = subiendo ? '+' : '';
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xxs),
       decoration: BoxDecoration(
         color:        color.withValues(alpha: 0.2),
         borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
@@ -410,7 +401,7 @@ class _BadgeVariacion extends StatelessWidget {
             size: 11,
             color: color,
           ),
-          const SizedBox(width: 2),
+          const SizedBox(width: AppSpacing.xxs),
           Text(
             '$signo${variacion.toStringAsFixed(1)}%',
             style: AppTextStyles.caption.copyWith(
@@ -493,7 +484,7 @@ class _SeccionHoy extends StatelessWidget {
           if (promedioDiario != null && promedioDiario! > 0) ...[
             const Divider(height: 1, color: AppColors.primaryLight),
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs + AppSpacing.xxs),
               child: _VsPromedio(
                 promedio:  promedioDiario!,
                 // Sin ventas aún: solo la referencia, sin un "↓100%" diario.
@@ -504,7 +495,7 @@ class _SeccionHoy extends StatelessWidget {
           if (tappable) ...[
             const Divider(height: 1, color: AppColors.primaryLight),
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -554,7 +545,7 @@ class _VsPromedio extends StatelessWidget {
           size: 11,
           color: color,
         ),
-        const SizedBox(width: 3),
+        const SizedBox(width: AppSpacing.xxs),
         Text(
           '${v.abs().toStringAsFixed(0)}%',
           style: AppTextStyles.caption
@@ -611,7 +602,7 @@ class _ColStat extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
           if (sub != null) ...[
-            const SizedBox(height: 2),
+            const SizedBox(height: AppSpacing.xxs),
             Text(
               sub!,
               style: AppTextStyles.micro,
@@ -693,7 +684,7 @@ class _PendientesBannerContent extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + 2,
+            vertical: AppSpacing.sm,
           ),
           decoration: BoxDecoration(
             color: AppColors.gold.withValues(alpha: 0.12),
@@ -704,7 +695,7 @@ class _PendientesBannerContent extends StatelessWidget {
             children: [
               const Icon(Icons.pending_actions_rounded,
                   size: 18, color: AppColors.gold),
-              const SizedBox(width: 8),
+              const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -751,7 +742,7 @@ class _SeccionLabel extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icono, size: 13, color: AppColors.textMuted),
-        const SizedBox(width: 5),
+        const SizedBox(width: AppSpacing.xs),
         Text(label, style: style),
       ],
     );
@@ -800,10 +791,8 @@ class _SeccionError extends StatelessWidget {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-String _diaLabel(DateTime d) {
-  const dias = ['', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
-  return '${dias[d.weekday]} ${d.day} ${_meses[d.month].toLowerCase()}';
-}
+String _diaLabel(DateTime d) =>
+    '${diasCortos[d.weekday]} ${d.day} ${mesesLargos[d.month].toLowerCase()}';
 
 // ── Mini semanal card ─────────────────────────────────────────────────────────
 
@@ -817,8 +806,8 @@ class _MiniSemanalCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s      = semana;
     final maxBar = s.porDia.fold(0.0, (m, d) => d.total > m ? d.total : m);
-    final hoy    = nowPeru();
-    final hoyDia = DateTime(hoy.year, hoy.month, hoy.day);
+    // Fecha de los datos, no del reloj (ver SemanaStat.hoy).
+    final hoy    = s.hoy;
     final subiendo = s.variacionSemana >= 0;
     final mejorIdx = s.mejorDiaIdx;
 
@@ -862,7 +851,7 @@ class _MiniSemanalCard extends ConsumerWidget {
                     dia.fecha.month == hoy.month &&
                     dia.fecha.day == hoy.day;
                 // Días que aún no llegan: barra fantasma, distinta de "sin ventas".
-                final esFuturo  = dia.fecha.isAfter(hoyDia);
+                final esFuturo  = dia.fecha.isAfter(hoy);
                 final esMejor   = idx == mejorIdx;
                 final tieneVentas = dia.total > 0;
                 final barPct    = maxBar > 0 ? (dia.total / maxBar).clamp(0.0, 1.0) : 0.0;
@@ -912,7 +901,7 @@ class _MiniSemanalCard extends ConsumerWidget {
                                 ),
                               ),
                             ),
-                          if (esMejor) const SizedBox(height: 2),
+                          if (esMejor) const SizedBox(height: AppSpacing.xxs),
                           AnimatedContainer(
                             duration: const Duration(milliseconds: 200),
                             curve: Curves.easeOut,
@@ -927,7 +916,7 @@ class _MiniSemanalCard extends ConsumerWidget {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: AppSpacing.xxs),
                           Text(
                             _dias[idx],
                             style: AppTextStyles.micro.copyWith(
@@ -966,23 +955,21 @@ class _VentasDiaSheet extends ConsumerWidget {
   const _VentasDiaSheet({required this.fecha});
   final DateTime fecha;
 
-  static const _mesesCortos = [
-    '', 'Ene', 'Feb', 'Mar', 'Abr', 'May',
-    'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
-  ];
-  static const _diasSemana = [
-    '', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom',
-  ];
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ventasAsync      = ref.watch(
         ventasDelDiaProvider(DateTime(fecha.year, fecha.month, fecha.day)));
     final perfumesMapAsync = ref.watch(perfumesMapProvider);
     final diaLabel =
-        '${_diasSemana[fecha.weekday]} ${fecha.day} ${_mesesCortos[fecha.month]}';
+        '${diasCortos[fecha.weekday]} ${fecha.day} ${mesesCortos[fecha.month]}';
 
-    return Padding(
+    // Alto máximo + lista con scroll: un día con muchas ventas desbordaba
+    // la pantalla (franjas amarillas, últimas filas inaccesibles).
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.85,
+      ),
+      child: Padding(
       padding: EdgeInsets.fromLTRB(
         AppSpacing.lg, AppSpacing.lg, AppSpacing.lg,
         AppSpacing.lg + MediaQuery.of(context).padding.bottom,
@@ -1001,7 +988,8 @@ class _VentasDiaSheet extends ConsumerWidget {
             ),
           ]),
           const SizedBox(height: AppSpacing.md),
-          ventasAsync.when(
+          Flexible(
+            child: ventasAsync.when(
             loading: () => const Padding(
               padding: EdgeInsets.symmetric(vertical: AppSpacing.xl),
               child: Center(child: CircularProgressIndicator()),
@@ -1020,8 +1008,9 @@ class _VentasDiaSheet extends ConsumerWidget {
               final totalDia = delDia.fold(0.0, (s, v) => s + (v.precioCobrado ?? 0));
               final ordenes  = delDia.map((v) => v.idCompra).toSet().length;
 
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              return ListView(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -1050,11 +1039,7 @@ class _VentasDiaSheet extends ConsumerWidget {
                   const SizedBox(height: AppSpacing.sm),
                   ...delDia.map((v) {
                     final rawId = v.idPerfume ?? '';
-                    final normId = double.tryParse(rawId)
-                            ?.toInt()
-                            .toString() ??
-                        rawId;
-                    final nombre = perfumesMap[normId]?.nombre ??
+                    final nombre = perfumesMap[normalizeId(rawId)]?.nombre ??
                         'Perfume #${rawId.isEmpty ? '?' : rawId}';
                     return Padding(
                       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -1091,8 +1076,10 @@ class _VentasDiaSheet extends ConsumerWidget {
                 ],
               );
             },
+            ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1257,7 +1244,7 @@ class _PosBadge extends StatelessWidget {
         color: esTop1
             ? AppColors.gold.withValues(alpha: 0.25)
             : AppColors.primaryPale,
-        borderRadius: BorderRadius.circular(esTop1 ? 7 : 6),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
       ),
       child: Center(
         child: esTop1
@@ -1316,7 +1303,7 @@ class _TamaniosDetalle extends StatelessWidget {
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         const Icon(Icons.water_drop_outlined,
                             size: 13, color: AppColors.primary),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: AppSpacing.xs),
                         Text('${t.ml} ml',
                             style: AppTextStyles.body.copyWith(
                                 fontWeight: FontWeight.w700)),
@@ -1329,7 +1316,7 @@ class _TamaniosDetalle extends StatelessWidget {
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
                     child: SizedBox(
                       height: 8,
                       child: Stack(children: [
@@ -1348,7 +1335,7 @@ class _TamaniosDetalle extends StatelessWidget {
                       ]),
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: AppSpacing.xxs),
                   Align(
                     alignment: Alignment.centerRight,
                     child: Text(
@@ -1382,7 +1369,7 @@ class _TamaniosChips extends StatelessWidget {
       children: tamanios.map((t) {
         final pct = total > 0 ? (t.cantidad / total * 100) : 0.0;
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
           decoration: BoxDecoration(
             color: AppColors.primaryPale,
             borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
@@ -1392,7 +1379,7 @@ class _TamaniosChips extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.water_drop_outlined, size: 11, color: AppColors.primary),
-              const SizedBox(width: 4),
+              const SizedBox(width: AppSpacing.xs),
               Text(
                 '${t.ml}ml',
                 style: AppTextStyles.bodySmall.copyWith(
@@ -1400,12 +1387,12 @@ class _TamaniosChips extends StatelessWidget {
                   color: AppColors.primaryDark,
                 ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: AppSpacing.xs),
               Text(
                 '${t.cantidad} · ${pct.toStringAsFixed(0)}%',
                 style: AppTextStyles.micro,
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: AppSpacing.xs),
               Text(
                 '· S/ ${formatMonto(t.total)}',
                 style: AppTextStyles.micro.copyWith(

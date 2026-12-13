@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:perfuteca/core/errors/app_exception.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
@@ -9,6 +10,9 @@ import 'package:perfuteca/theme/app_spacing.dart';
 import 'package:perfuteca/theme/app_text_styles.dart';
 import 'package:perfuteca/widgets/common/app_error_widget.dart';
 import 'package:shimmer/shimmer.dart';
+
+// Título de cada sección del tab (un punto más chico que heading2).
+final _tituloSeccion = AppTextStyles.heading2.copyWith(fontSize: 15);
 
 class HistoricoTab extends ConsumerStatefulWidget {
   const HistoricoTab({super.key});
@@ -93,29 +97,20 @@ class _HistoricoBody extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'DESDE EL INICIO',
-                style: TextStyle(
-                  color:         AppColors.gold,
-                  fontSize:      11,
-                  fontWeight:    FontWeight.w700,
-                  letterSpacing: 1.5,
-                ),
+                style: AppTextStyles.eyebrow.copyWith(color: AppColors.gold),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: AppSpacing.sm),
               Text(
                 'S/ ${formatMonto(s.totalIngresos)}',
-                style: const TextStyle(
-                  color:         AppColors.heroTextPrimary,
-                  fontSize:      34,
-                  fontWeight:    FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
+                style: AppTextStyles.metricHero
+                    .copyWith(color: AppColors.heroTextPrimary),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpacing.sm),
               Wrap(
-                spacing:    10,
-                runSpacing: 4,
+                spacing:    AppSpacing.sm,
+                runSpacing: AppSpacing.xs,
                 children: [
                   StatChip(Icons.receipt_long_rounded,
                       '${s.totalVentas} ventas'),
@@ -165,17 +160,17 @@ class _HistoricoBody extends StatelessWidget {
           children: [
             const Icon(Icons.calendar_month_rounded,
                 size: 16, color: AppColors.textPrimary),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             Text(
               'Evolución mensual',
-              style: AppTextStyles.heading2.copyWith(fontSize: 15),
+              style: _tituloSeccion,
             ),
           ],
         ),
         if (s.primeraVenta != null) ...[
-          const SizedBox(height: 2),
+          const SizedBox(height: AppSpacing.xxs),
           Text(
-            'Primera venta: ${_fmtFecha(s.primeraVenta!)}',
+            'Primera venta: ${fmtFechaCorta(s.primeraVenta!)}',
             style: AppTextStyles.bodySmall
                 .copyWith(color: AppColors.textMuted),
           ),
@@ -284,19 +279,18 @@ class _TimelineMesesState extends State<_TimelineMeses>
                             children: [
                               Text(
                                 m.label,
-                                style: TextStyle(
-                                  fontSize:   11,
-                                  fontWeight: FontWeight.w700,
+                                style: AppTextStyles.chipLabel.copyWith(
+                                  letterSpacing: 0,
                                   color: esMejor ? AppColors.trophyDark : AppColors.textPrimary,
                                 ),
                               ),
                               if (esMejor)
-                                const Row(
+                                Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(Icons.emoji_events_rounded, size: 9, color: AppColors.trophyDark),
-                                    SizedBox(width: 2),
-                                    Text('mejor', style: TextStyle(fontSize: 9, color: AppColors.trophyDark, fontWeight: FontWeight.w700)),
+                                    const Icon(Icons.emoji_events_rounded, size: 9, color: AppColors.trophyDark),
+                                    const SizedBox(width: AppSpacing.xxs),
+                                    Text('mejor', style: AppTextStyles.micro.copyWith(color: AppColors.trophyDark, fontWeight: FontWeight.w700)),
                                   ],
                                 ),
                             ],
@@ -304,7 +298,7 @@ class _TimelineMesesState extends State<_TimelineMeses>
                         ),
                         Expanded(
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
+                            borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
                             child: SizedBox(
                               height: 8,
                               child: Stack(
@@ -330,14 +324,13 @@ class _TimelineMesesState extends State<_TimelineMeses>
                         const SizedBox(width: AppSpacing.sm),
                         Text(
                           'S/ ${formatMonto(m.total)}',
-                          style: TextStyle(
-                            fontSize:   12,
+                          style: AppTextStyles.bodySmall.copyWith(
                             fontWeight: FontWeight.w700,
                             color: esMejor ? AppColors.trophyDark : AppColors.primaryDark,
                           ),
                         ),
                         if (hasTop) ...[
-                          const SizedBox(width: 4),
+                          const SizedBox(width: AppSpacing.xs),
                           Icon(
                             isOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                             size: 16,
@@ -346,7 +339,7 @@ class _TimelineMesesState extends State<_TimelineMeses>
                         ],
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: AppSpacing.xs),
                     Row(
                       children: [
                         if (enCurso)
@@ -359,7 +352,7 @@ class _TimelineMesesState extends State<_TimelineMeses>
                             '${m.numOrdenes} venta${m.numOrdenes != 1 ? 's' : ''}'
                             '  ·  ${m.totalMl} ml'
                             '  ·  ticket S/ ${m.ticketPromedio.toStringAsFixed(2)}',
-                            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted, fontSize: 11),
+                            style: AppTextStyles.caption,
                             textAlign: TextAlign.end,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -368,16 +361,13 @@ class _TimelineMesesState extends State<_TimelineMeses>
                       ],
                     ),
                     if (proyeccion != null) ...[
-                      const SizedBox(height: 2),
+                      const SizedBox(height: AppSpacing.xxs),
                       Align(
                         alignment: Alignment.centerRight,
                         child: Text(
                           '≈ S/ ${formatMonto(proyeccion)} a fin de mes',
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: AppColors.textMuted,
-                            fontSize: 11,
-                            fontStyle: FontStyle.italic,
-                          ),
+                          style: AppTextStyles.caption
+                              .copyWith(fontStyle: FontStyle.italic),
                         ),
                       ),
                     ],
@@ -441,7 +431,7 @@ class _VariacionBadge extends StatelessWidget {
         ? AppColors.textMuted
         : sube ? AppColors.stockOk : AppColors.error;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: AppSpacing.xxs),
       decoration: BoxDecoration(
         color: plano
             ? AppColors.primaryPale
@@ -459,7 +449,7 @@ class _VariacionBadge extends StatelessWidget {
             ),
           Text(
             '${redondeado.abs()}%',
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color),
+            style: AppTextStyles.micro.copyWith(fontWeight: FontWeight.w700, color: color),
           ),
         ],
       ),
@@ -472,15 +462,14 @@ class _EnCursoBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xxs),
         decoration: BoxDecoration(
           color: AppColors.primaryPale,
           borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
         ),
-        child: const Text(
+        child: Text(
           'en curso',
-          style: TextStyle(
-            fontSize: 10,
+          style: AppTextStyles.micro.copyWith(
             fontWeight: FontWeight.w700,
             color: AppColors.primaryDark,
           ),
@@ -497,10 +486,8 @@ class _TopMesSubtitulo extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: AppSpacing.xs),
         child: Text(
           texto.toUpperCase(),
-          style: AppTextStyles.bodySmall.copyWith(
-            color: AppColors.textMuted,
+          style: AppTextStyles.priceLabel.copyWith(
             fontWeight: FontWeight.w700,
-            fontSize: 10,
             letterSpacing: 0.8,
           ),
         ),
@@ -528,10 +515,10 @@ class _TopPerfumeMesRow extends StatelessWidget {
               alignment: Alignment.center,
               child: Text(
                 '$pos',
-                style: TextStyle(
+                style: AppTextStyles.micro.copyWith(
                   fontSize:   9,
                   fontWeight: FontWeight.w700,
-                  color: pos == 1 ? Colors.white : AppColors.textMuted,
+                  color: pos == 1 ? AppColors.surface : AppColors.textMuted,
                 ),
               ),
             ),
@@ -583,7 +570,7 @@ class _MiniCard extends StatelessWidget {
             Row(
               children: [
                 Icon(icono, size: 14, color: AppColors.primary),
-                const SizedBox(width: 4),
+                const SizedBox(width: AppSpacing.xs),
                 Expanded(
                   child: Text(
                     titulo,
@@ -595,13 +582,10 @@ class _MiniCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: AppSpacing.xs),
             Text(
               valor,
-              style: AppTextStyles.price.copyWith(
-                fontSize: 18,
-                color:    AppColors.primaryDark,
-              ),
+              style: AppTextStyles.price.copyWith(color: AppColors.primaryDark),
             ),
           ],
         ),
@@ -628,12 +612,12 @@ class _RankingDistritosSection extends StatelessWidget {
         Row(children: [
           const Icon(Icons.location_on_rounded,
               size: 16, color: AppColors.textPrimary),
-          const SizedBox(width: 6),
+          const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
           Text('Ranking por distrito',
-              style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+              style: _tituloSeccion),
           const SizedBox(width: AppSpacing.sm),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xxs),
             decoration: BoxDecoration(
               color: AppColors.primaryPale,
               borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
@@ -674,7 +658,7 @@ class _DistritoRow extends StatelessWidget {
     final barPct = maxPedidos > 0 ? (stat.pedidos / maxPedidos).clamp(0.0, 1.0) : 0.0;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: AppSpacing.xs + 2),
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
       padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md, vertical: AppSpacing.sm),
       decoration: BoxDecoration(
@@ -696,9 +680,9 @@ class _DistritoRow extends StatelessWidget {
                         color: AppColors.textPrimary),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 4),
+                const SizedBox(height: AppSpacing.xs),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
                   child: SizedBox(
                     height: 5,
                     child: Stack(children: [
@@ -724,10 +708,10 @@ class _DistritoRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xxs),
                 decoration: BoxDecoration(
                   color: AppColors.primaryPale,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                   border: Border.all(color: AppColors.primaryLight),
                 ),
                 child: Text(
@@ -736,12 +720,11 @@ class _DistritoRow extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                         color: AppColors.textPrimary)),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: AppSpacing.xxs),
               Text('S/ ${stat.totalSoles.toStringAsFixed(2)}',
                   style: AppTextStyles.bodySmall.copyWith(
                       fontWeight: FontWeight.w700,
-                      color: AppColors.primaryDark,
-                      fontSize: 11)),
+                      color: AppColors.primaryDark)),
             ],
           ),
         ],
@@ -756,8 +739,7 @@ class _RankBadge extends StatelessWidget {
   const _RankBadge({required this.pos});
   final int pos;
 
-  static const double size     = 26;
-  static const double fontSize = 11;
+  static const double size = 26;
 
   @override
   Widget build(BuildContext context) {
@@ -765,10 +747,10 @@ class _RankBadge extends StatelessWidget {
     final Color fg;
     if (pos == 1) {
       bg = AppColors.primary;
-      fg = Colors.white;
+      fg = AppColors.surface;
     } else if (pos == 2) {
       bg = AppColors.textMuted;
-      fg = Colors.white;
+      fg = AppColors.surface;
     } else {
       bg = AppColors.primaryPale;
       fg = AppColors.textMuted;
@@ -779,7 +761,7 @@ class _RankBadge extends StatelessWidget {
       decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
       alignment: Alignment.center,
       child: Text('$pos',
-          style: TextStyle(color: fg, fontSize: fontSize, fontWeight: FontWeight.w700)),
+          style: AppTextStyles.caption.copyWith(color: fg, fontWeight: FontWeight.w700)),
     );
   }
 }
@@ -848,16 +830,6 @@ class _ExpandableRankedListState<T> extends State<_ExpandableRankedList<T>> {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-String _fmtFecha(String fecha) {
-  try {
-    final d = DateTime.parse(fecha);
-    const meses = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
-                   'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-    return '${d.day} ${meses[d.month]} ${d.year}';
-  } catch (_) {
-    return fecha;
-  }
-}
 
 // ── Detalle por período (chips + desglose + top perfumes + distritos) ─────────
 
@@ -881,15 +853,10 @@ class _DetallePeriodoSectionState
   // mostrando el último detalle en vez de parpadear el skeleton.
   HistoricoPeriodo? _ultimo;
 
-  static const _mesesCortos = [
-    '', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
-    'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
-  ];
-
   String _labelMes(String key) {
     try {
       final p = key.split('-');
-      return '${_mesesCortos[int.parse(p[1])]} ${p[0]}';
+      return '${mesesCortos[int.parse(p[1])]} ${p[0]}';
     } catch (_) {
       return key;
     }
@@ -944,9 +911,9 @@ class _DetallePeriodoSectionState
           children: [
             const Icon(Icons.filter_list_rounded,
                 size: 16, color: AppColors.textPrimary),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             Text('Detalle por período',
-                style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+                style: _tituloSeccion),
           ],
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -1041,7 +1008,7 @@ ButtonStyle _segmentStyle() => SegmentedButton.styleFrom(
       selectedForegroundColor: AppColors.primaryDark,
       selectedBackgroundColor: AppColors.primaryPale,
       side: const BorderSide(color: AppColors.primaryLight),
-      textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+      textStyle: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w600),
       visualDensity: VisualDensity.compact,
     );
 
@@ -1073,9 +1040,9 @@ class _DesgloseViewState extends State<_DesgloseView> {
               _porEnvio ? Icons.local_shipping_outlined : Icons.water_drop_outlined,
               size: 16, color: AppColors.textPrimary,
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             Text('Ventas por ${_porEnvio ? 'tipo de envío' : 'tamaño'}',
-                style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+                style: _tituloSeccion),
           ],
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -1120,7 +1087,6 @@ class _DesgloseViewState extends State<_DesgloseView> {
                         style: AppTextStyles.body.copyWith(
                           fontWeight: FontWeight.w700,
                           color:      AppColors.textPrimary,
-                          fontSize:   15,
                         ),
                       ),
                       Text(
@@ -1132,7 +1098,7 @@ class _DesgloseViewState extends State<_DesgloseView> {
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                     child: SizedBox(
                       height: 8,
                       child: Stack(children: [
@@ -1151,7 +1117,7 @@ class _DesgloseViewState extends State<_DesgloseView> {
                       ]),
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: AppSpacing.xs),
                   Align(
                     alignment: Alignment.centerRight,
                     child: Text(
@@ -1186,7 +1152,7 @@ class _FiltroChip extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs + AppSpacing.xxs),
         decoration: BoxDecoration(
           color: selected ? AppColors.primary : AppColors.surface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
@@ -1196,8 +1162,7 @@ class _FiltroChip extends StatelessWidget {
         ),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize:   11,
+          style: AppTextStyles.caption.copyWith(
             fontWeight: FontWeight.w600,
             color: selected ? AppColors.background : AppColors.textSecondary,
           ),
@@ -1264,10 +1229,10 @@ class _TopPerfumesSectionState extends State<_TopPerfumesSection> {
           children: [
             const Icon(Icons.emoji_events_rounded,
                 size: 16, color: AppColors.textPrimary),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             Expanded(
               child: Text('Perfumes más vendidos',
-                  style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+                  style: _tituloSeccion),
             ),
             SegmentedButton<TopOrden>(
               segments: [
@@ -1366,16 +1331,25 @@ class _TopPerfumeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: AppSpacing.xs + 2),
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-      decoration: BoxDecoration(
+    // Navegable solo si sigue en el catálogo (idPerfume vacío si no).
+    final navegable = item.idPerfume.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Material(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-        border: Border.all(color: AppColors.primaryLight),
-      ),
-      child: Row(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          side: const BorderSide(color: AppColors.primaryLight),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: navegable
+              ? () => context.push('/catalogo/${item.idPerfume}')
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+            child: Row(
         children: [
           _RankBadge(pos: pos),
           const SizedBox(width: AppSpacing.sm),
@@ -1398,10 +1372,10 @@ class _TopPerfumeRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xxs),
                 decoration: BoxDecoration(
                   color: AppColors.primaryPale,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                   border: Border.all(color: AppColors.primaryLight),
                 ),
                 child: Text(
@@ -1412,15 +1386,22 @@ class _TopPerfumeRow extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                         color: AppColors.textPrimary)),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: AppSpacing.xxs),
               Text('S/ ${item.totalSoles.toStringAsFixed(2)}',
                   style: AppTextStyles.bodySmall.copyWith(
                       fontWeight: FontWeight.w700,
-                      color: AppColors.primaryDark,
-                      fontSize: 11)),
+                      color: AppColors.primaryDark)),
             ],
           ),
+          if (navegable) ...[
+            const SizedBox(width: AppSpacing.xs),
+            const Icon(Icons.chevron_right_rounded,
+                size: 16, color: AppColors.textFaint),
+          ],
         ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1453,16 +1434,22 @@ class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection>
     // Re-validar contra la lista actual, no solo inicializar una vez: si
     // 'meses' cambia tras un refresh y el valor guardado ya no está en la
     // lista, DropdownButton lanza un assertion error (value no en items).
+    // Por defecto: los dos últimos meses cerrados. El mes en curso va por
+    // la mitad y contra uno completo casi siempre salía negativo.
+    final mesEnCurso = claveMes(nowPeru());
     if (meses.isNotEmpty) {
-      if (_mes1 == null || !meses.contains(_mes1)) _mes1 = meses.last;
+      final cerrados = meses.where((m) => m != mesEnCurso).toList();
+      final base     = cerrados.length >= 2 ? cerrados : meses;
+      if (_mes1 == null || !meses.contains(_mes1)) _mes1 = base.last;
       if (_mes2 == null || !meses.contains(_mes2)) {
-        _mes2 = meses.length >= 2 ? meses[meses.length - 2] : meses.last;
+        _mes2 = base.length >= 2 ? base[base.length - 2] : base.last;
       }
     }
 
     String label(String clave) {
-      final l = statsMap[clave]?.label ?? '';
-      return l.isEmpty ? clave : l;
+      final l    = statsMap[clave]?.label ?? '';
+      final base = l.isEmpty ? clave : l;
+      return clave == mesEnCurso ? '$base (en curso)' : base;
     }
 
     return Column(
@@ -1475,9 +1462,9 @@ class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection>
           children: [
             const Icon(Icons.date_range_rounded,
                 size: 16, color: AppColors.textPrimary),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             Text('Comparar meses',
-                style: AppTextStyles.heading2.copyWith(fontSize: 15)),
+                style: _tituloSeccion),
           ],
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -1567,7 +1554,7 @@ class _MesDropdown extends StatelessWidget {
           filled: true,
           fillColor: AppColors.background,
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
             borderSide: const BorderSide(color: AppColors.primaryLight),
@@ -1623,7 +1610,7 @@ class _MesCard extends StatelessWidget {
                 textAlign: TextAlign.center),
             Text('S/ ${(stats?.total ?? 0).toStringAsFixed(2)}',
                 style: AppTextStyles.price
-                    .copyWith(color: AppColors.primaryDark, fontSize: 18),
+                    .copyWith(color: AppColors.primaryDark),
                 textAlign: TextAlign.center),
           ],
         ),
@@ -1709,7 +1696,7 @@ class _DiferenciaFila extends StatelessWidget {
         ? AppColors.textMuted
         : diff > 0 ? AppColors.stockOk : AppColors.error;
     final valorStyle = destacada
-        ? AppTextStyles.price.copyWith(color: color, fontSize: 18)
+        ? AppTextStyles.price.copyWith(color: color)
         : AppTextStyles.bodySmall.copyWith(color: color, fontWeight: FontWeight.w700);
 
     return Padding(
@@ -1727,7 +1714,7 @@ class _DiferenciaFila extends StatelessWidget {
               size: destacada ? 18 : 14,
               color: color,
             ),
-          const SizedBox(width: 4),
+          const SizedBox(width: AppSpacing.xs),
           Text(
             '${diff > 0 ? '+' : diff < 0 ? '−' : ''}${formato(diff.abs())}'
             '${pct != null ? ' (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%)' : ''}',

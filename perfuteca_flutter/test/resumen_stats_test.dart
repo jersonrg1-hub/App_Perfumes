@@ -93,6 +93,7 @@ void main() {
       total: 0, totalMl: 0, numOrdenes: 0,
       inicio: DateTime(2026, 6, 8), fin: DateTime(2026, 6, 14),
       totalSemanaAnterior: 0,
+      hoy: DateTime(2026, 6, 10),
       porDia: [
         DiaStat(fecha: DateTime(2026, 6, 8), numOrdenes: 1, total: 10),
         DiaStat(fecha: DateTime(2026, 6, 9), numOrdenes: 2, total: 50),
@@ -104,6 +105,7 @@ void main() {
       total: 0, totalMl: 0, numOrdenes: 0,
       inicio: DateTime(2026, 6, 8), fin: DateTime(2026, 6, 14),
       totalSemanaAnterior: 0, porDia: const [],
+      hoy: DateTime(2026, 6, 10),
     );
     expect(vacia.mejorDiaIdx, isNull);
   });

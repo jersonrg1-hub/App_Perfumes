@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:perfuteca/core/utils/debouncer.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
@@ -200,13 +199,17 @@ class _ClientesViewState extends ConsumerState<_ClientesView> {
                         horizontal: AppSpacing.md,
                       ),
                       itemCount: filtrados.length,
-                      itemBuilder: (_, i) => FadeSlideListItem(
-                            index: i,
-                            child: _ClienteCard(
-                              cliente: filtrados[i],
-                              medalla: medallas[filtrados[i].celular],
-                            ),
-                          ),
+                      itemBuilder: (_, i) {
+                        final card = _ClienteCard(
+                          cliente: filtrados[i],
+                          medalla: medallas[filtrados[i].celular],
+                        );
+                        // Solo las primeras filas se animan: al scrollear,
+                        // las de abajo esperaban su delay y aparecían tarde.
+                        return i < kItemsAnimados
+                            ? FadeSlideListItem(index: i, child: card)
+                            : card;
+                      },
                     ),
             ),
           ],
@@ -231,7 +234,8 @@ class _OrdenChip extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
           decoration: BoxDecoration(
             color: activo ? AppColors.primary : AppColors.surface,
             borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
@@ -241,8 +245,7 @@ class _OrdenChip extends StatelessWidget {
           ),
           child: Text(
             label,
-            style: TextStyle(
-              fontSize:   10,
+            style: AppTextStyles.micro.copyWith(
               fontWeight: FontWeight.w700,
               color: activo ? AppColors.background : AppColors.textMuted,
             ),
@@ -280,8 +283,7 @@ class _AvatarIniciales extends StatelessWidget {
         child: Center(
           child: Text(
             _iniciales(),
-            style: TextStyle(
-              fontSize:   13,
+            style: AppTextStyles.bodySmall.copyWith(
               fontWeight: FontWeight.w800,
               color:      _color(),
               height:     1,
@@ -330,7 +332,7 @@ class _MedallaBadge extends StatelessWidget {
           alignment: Alignment.center,
           child: Text(
             '$pos',
-            style: const TextStyle(
+            style: AppTextStyles.micro.copyWith(
               fontSize: 9,
               fontWeight: FontWeight.w800,
               color: AppColors.surface,
@@ -366,15 +368,6 @@ class _ClienteCardState extends ConsumerState<_ClienteCard> {
     if (compras >= 5) return AppColors.gold;
     if (compras >= 3) return AppColors.primary;
     return AppColors.textMuted;
-  }
-
-  String _fmtFecha(String? raw) {
-    if (raw == null) return '—';
-    try {
-      return DateFormat('dd/MM/yyyy').format(DateTime.parse(raw));
-    } catch (_) {
-      return raw;
-    }
   }
 
   @override
@@ -444,7 +437,7 @@ class _ClienteCardState extends ConsumerState<_ClienteCard> {
                           children: [
                             const Icon(Icons.phone_rounded,
                                 size: 12, color: AppColors.textMuted),
-                            const SizedBox(width: 3),
+                            const SizedBox(width: AppSpacing.xxs),
                             Text(
                               '${c.celular}  ·  ${c.totalCompras} compra${c.totalCompras != 1 ? 's' : ''}',
                               style: AppTextStyles.bodySmall,
@@ -469,12 +462,11 @@ class _ClienteCardState extends ConsumerState<_ClienteCard> {
                               ),
                               const Icon(Icons.schedule_rounded,
                                   size: 10, color: AppColors.textFaint),
-                              const SizedBox(width: 2),
+                              const SizedBox(width: AppSpacing.xxs),
                               Text(
-                                _fmtFecha(c.ultimaCompra),
-                                style: AppTextStyles.bodySmall.copyWith(
-                                    color: AppColors.textFaint,
-                                    fontSize: 10),
+                                fmtFechaNum(c.ultimaCompra),
+                                style: AppTextStyles.micro.copyWith(
+                                    color: AppColors.textFaint),
                               ),
                             ],
                           ],
@@ -487,8 +479,7 @@ class _ClienteCardState extends ConsumerState<_ClienteCard> {
                     children: [
                       Text(
                         'S/ ${c.totalGastado.toStringAsFixed(2)}',
-                        style: AppTextStyles.price.copyWith(
-                          fontSize: 15,
+                        style: AppTextStyles.priceSm.copyWith(
                           color: AppColors.primaryDark,
                         ),
                       ),
@@ -531,9 +522,9 @@ class _ClienteCardState extends ConsumerState<_ClienteCard> {
                         '${c.totalCompras} pedidos '
                             '/ ${c.totalItems} ítems'),
                     _InfoRow(
-                        'Primera compra', _fmtFecha(c.primeraCompra)),
+                        'Primera compra', fmtFechaNum(c.primeraCompra)),
                     _InfoRow(
-                        'Última compra', _fmtFecha(c.ultimaCompra)),
+                        'Última compra', fmtFechaNum(c.ultimaCompra)),
                     if (c.direccion.isNotEmpty)
                       _InfoRowMultiline('Dirección', c.direccion),
                     if (c.distrito.isNotEmpty)
@@ -544,7 +535,7 @@ class _ClienteCardState extends ConsumerState<_ClienteCard> {
                       children: [
                         const Icon(Icons.receipt_long_rounded,
                             size: 14, color: AppColors.textPrimary),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: AppSpacing.xs),
                         Text(
                           'Historial de pedidos:',
                           style: AppTextStyles.bodySmall.copyWith(
@@ -607,7 +598,7 @@ class _InfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
       child: Row(
         children: [
           Expanded(
@@ -634,7 +625,7 @@ class _InfoRowMultiline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -666,20 +657,9 @@ class _PedidoRow extends ConsumerWidget {
   final String              idCompra;
   final List<VentaResponse> items;
 
-  String _fmtFecha(String? raw) {
-    if (raw == null) return '—';
-    try {
-      return DateFormat('dd/MM/yyyy').format(DateTime.parse(raw));
-    } catch (_) {
-      return raw;
-    }
-  }
-
   String _nombrePerfume(VentaResponse v, Map<String, Perfume> map) {
     if (v.idPerfume == null) return '—';
-    final normId = double.tryParse(v.idPerfume!)?.toInt().toString()
-        ?? v.idPerfume!;
-    final p = map[normId];
+    final p = map[normalizeId(v.idPerfume!)];
     if (p != null) return '${p.nombre} · ${p.marca}';
     return 'Perfume #${v.idPerfume}';
   }
@@ -716,7 +696,7 @@ class _PedidoRow extends ConsumerWidget {
                         ? AppColors.stockOk
                         : AppColors.textMuted,
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: AppSpacing.xs),
                   Text(
                     '#$idCompra',
                     style: AppTextStyles.bodySmall.copyWith(
@@ -728,7 +708,7 @@ class _PedidoRow extends ConsumerWidget {
               ),
               const Spacer(),
               Text(
-                _fmtFecha(primera.fecha),
+                fmtFechaNum(primera.fecha),
                 style: AppTextStyles.bodySmall,
               ),
               const SizedBox(width: AppSpacing.sm),
@@ -755,11 +735,11 @@ class _PedidoRow extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Padding(
-                  padding: EdgeInsets.only(top: 2),
+                  padding: EdgeInsets.only(top: AppSpacing.xxs),
                   child: Icon(Icons.local_florist_outlined,
                       size: 11, color: AppColors.primary),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: AppSpacing.xs),
                 Expanded(
                   child: Text(
                     '${_nombrePerfume(v, perfumesMap)}'
@@ -786,7 +766,7 @@ class _ClientesSkeleton extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: AppSpacing.sm),
         height: 74,
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: AppColors.surface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
         ),
       );

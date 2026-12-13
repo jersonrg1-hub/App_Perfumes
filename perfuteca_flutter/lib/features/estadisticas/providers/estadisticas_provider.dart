@@ -305,6 +305,7 @@ class SemanaStat {
     required this.inicio,
     required this.fin,
     required this.totalSemanaAnterior,
+    required this.hoy,
   });
   final double        total;
   final int           totalMl;
@@ -312,7 +313,13 @@ class SemanaStat {
   final List<DiaStat> porDia;
   final DateTime      inicio;
   final DateTime      fin;
+  /// Semana anterior hasta el mismo día de la semana (lunes→hoy-7) si el
+  /// backend lo manda; si no, la semana anterior completa.
   final double        totalSemanaAnterior;
+  /// Día (Perú) con el que se calcularon los datos — la UI marca "hoy" y los
+  /// días futuros con esta fecha, no con el reloj, para que sigan coherentes
+  /// si la app queda abierta pasada la medianoche.
+  final DateTime      hoy;
 
   double get variacionSemana => totalSemanaAnterior > 0
       ? (total - totalSemanaAnterior) / totalSemanaAnterior * 100
@@ -333,16 +340,25 @@ class SemanaStat {
 
 final semanaStatsProvider = FutureProvider<SemanaStat>((ref) async {
   ref.keepAlive();
-  final data       = await ref.watch(resumenBackendProvider.future);
+  final data = await ref.watch(resumenBackendProvider.future);
+  return semanaStatFromJson(data, nowPeru());
+});
+
+/// Mapea el bloque semanal de /estadisticas/resumen a [SemanaStat].
+/// [ahora] = fecha en Perú (inyectable para tests).
+SemanaStat semanaStatFromJson(Map<String, dynamic> data, DateTime ahora) {
   final semanalRaw = data['semanal'] as List<dynamic>? ?? [];
-  final semAntTotal  = (data['semana_anterior_total'] as num?)?.toDouble() ?? 0;
+  // Comparar la semana en curso contra la anterior completa daba caídas
+  // falsas los primeros días: se usa la anterior "a la misma fecha" y se
+  // cae a la completa solo si el backend aún no la manda.
+  final semAnt = (data['semana_anterior_a_fecha_total'] as num?)?.toDouble() ??
+      (data['semana_anterior_total'] as num?)?.toDouble() ??
+      0;
 
   // Derivar inicio/fin a partir de hoy en Perú — mismo huso que usa el
-  // backend para agrupar 'semanal', así el label no desfasa con viajeros
-  // o celulares mal configurados (ver nota de nowPeru() arriba).
-  final hoy    = nowPeru();
-  final inicio = DateTime(hoy.year, hoy.month, hoy.day)
-      .subtract(Duration(days: hoy.weekday - 1));
+  // backend para agrupar 'semanal' (ver nota de nowPeru() arriba).
+  final hoy    = DateTime(ahora.year, ahora.month, ahora.day);
+  final inicio = hoy.subtract(Duration(days: hoy.weekday - 1));
   final fin    = inicio.add(const Duration(days: 6));
 
   final porDia = semanalRaw.map((e) {
@@ -354,21 +370,18 @@ final semanaStatsProvider = FutureProvider<SemanaStat>((ref) async {
     );
   }).toList();
 
-  final totalSemana  = porDia.fold(0.0, (s, d) => s + d.total);
-  final totalMlSem   = semanalRaw.fold<int>(
-      0, (s, e) => s + ((e as Map)['ml'] as num? ?? 0).toInt());
-  final numOrdenes   = porDia.fold(0, (s, d) => s + d.numOrdenes);
-
   return SemanaStat(
-    total:               totalSemana,
-    totalMl:             totalMlSem,
-    numOrdenes:          numOrdenes,
+    total:               porDia.fold(0.0, (s, d) => s + d.total),
+    totalMl:             semanalRaw.fold<int>(
+        0, (s, e) => s + ((e as Map)['ml'] as num? ?? 0).toInt()),
+    numOrdenes:          porDia.fold(0, (s, d) => s + d.numOrdenes),
     porDia:              porDia,
     inicio:              inicio,
     fin:                 fin,
-    totalSemanaAnterior: semAntTotal,
+    totalSemanaAnterior: semAnt,
+    hoy:                 hoy,
   );
-});
+}
 
 // ── Meses disponibles (para comparación) ─────────────────────────────────────
 
@@ -482,9 +495,8 @@ final historicoPorPerfumeProvider =
 
   final map = <String, PerfumeHistoricoStat>{};
   for (final e in raw) {
-    final m     = e as Map<String, dynamic>;
-    final id    = m['id_perfume']?.toString() ?? '';
-    final normId = double.tryParse(id)?.toInt().toString() ?? id;
+    final m      = e as Map<String, dynamic>;
+    final normId = normalizeId(m['id_perfume']?.toString() ?? '');
     map[normId] = PerfumeHistoricoStat(
       totalMl:    (m['total_ml']    as num?)?.toInt()    ?? 0,
       totalSoles: (m['total_soles'] as num?)?.toDouble() ?? 0,
@@ -543,7 +555,7 @@ class HistorialGlobalStats {
 
 TopPerfume _topPerfumeFromJson(Map<String, dynamic> e, Map<String, dynamic> perfumesMap) {
   final id     = e['id_perfume']?.toString() ?? '';
-  final normId = double.tryParse(id)?.toInt().toString() ?? id;
+  final normId = normalizeId(id);
   final p      = perfumesMap[normId];
   return TopPerfume(
     // Solo navegable si sigue en el catálogo (si no, el detalle daría 404).

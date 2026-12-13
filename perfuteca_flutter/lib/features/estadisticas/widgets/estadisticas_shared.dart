@@ -1,5 +1,37 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:perfuteca/theme/app_colors.dart';
+import 'package:perfuteca/theme/app_spacing.dart';
+import 'package:perfuteca/theme/app_text_styles.dart';
+
+/// Nombres de mes (índice 1-12; el 0 queda vacío para indexar con `.month`).
+const mesesLargos = [
+  '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+const mesesCortos = [
+  '', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+  'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
+];
+/// Días de la semana (índice 1-7 = `DateTime.weekday`).
+const diasCortos = ['', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+
+/// "13 Dic 2026" desde una fecha ISO; devuelve el texto tal cual si no parsea.
+String fmtFechaCorta(String iso) {
+  final d = DateTime.tryParse(iso);
+  return d == null ? iso : '${d.day} ${mesesCortos[d.month]} ${d.year}';
+}
+
+/// "13/12/2026" desde una fecha ISO; '—' si es null.
+String fmtFechaNum(String? iso) {
+  if (iso == null) return '—';
+  final d = DateTime.tryParse(iso);
+  return d == null ? iso : DateFormat('dd/MM/yyyy').format(d);
+}
+
+/// Cuántos ítems de una lista larga reciben la animación de entrada: más
+/// allá, al scrollear cada fila esperaba su delay y aparecía tarde.
+const kItemsAnimados = 8;
 
 final _milesRegExp = RegExp(r'(\d)(?=(\d{3})+\.)');
 
@@ -16,8 +48,8 @@ class StatChip extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 12, color: color),
-          const SizedBox(width: 3),
-          Text(label, style: TextStyle(color: color, fontSize: 12)),
+          const SizedBox(width: AppSpacing.xs),
+          Text(label, style: AppTextStyles.bodySmall.copyWith(color: color, height: 1)),
         ],
       );
 }

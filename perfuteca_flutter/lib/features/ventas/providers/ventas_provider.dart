@@ -6,9 +6,6 @@ import 'package:perfuteca/models/venta.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Permite que widgets hijos cambien el tab activo de VentasScreen
-final ventasTabProvider = StateProvider<int>((ref) => 0);
-
 // ── Historial de ventas (paginado, siempre fresco) ────────────────────────────
 
 class HistorialState {

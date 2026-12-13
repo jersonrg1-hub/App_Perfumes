@@ -39,6 +39,28 @@ abstract class AppTextStyles {
     color:      AppColors.textPrimary,
   );
 
+  /// Monto en un banner/resumen compacto.
+  static const priceSm = TextStyle(
+    fontSize:   16,
+    fontWeight: FontWeight.w700,
+    color:      AppColors.textPrimary,
+  );
+
+  /// Monto protagonista de una card (total de una orden).
+  static const priceLg = TextStyle(
+    fontSize:   20,
+    fontWeight: FontWeight.w700,
+    color:      AppColors.textPrimary,
+  );
+
+  /// Texto de chips/badges pequeños (envío, pago, antigüedad).
+  static const chipLabel = TextStyle(
+    fontSize:      11,
+    fontWeight:    FontWeight.w700,
+    color:         AppColors.textMuted,
+    letterSpacing: 0.5,
+  );
+
   static const priceLabel = TextStyle(
     fontSize:      10,
     fontWeight:    FontWeight.w600,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/utils/antiguedad_venta.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
@@ -21,15 +22,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 // Días desde la fecha de la orden hasta hoy (Perú) — null si la fecha no
 // parsea. Compartido entre el borde de urgencia de la card y su badge.
-int? _diasPendiente(String? fecha) {
-  if (fecha == null) return null;
-  try {
-    final d = DateTime.parse(fecha);
-    return nowPeru().difference(DateTime(d.year, d.month, d.day)).inDays;
-  } catch (_) {
-    return null;
-  }
-}
+int? _diasPendiente(String? fecha) => diasDesdeVenta(fecha, hoy: nowPeru());
 
 // ── Pantalla ──────────────────────────────────────────────────────────────────
 
@@ -306,8 +299,7 @@ class _ResumenBannerState extends State<_ResumenBanner> {
             curve: Curves.easeOutCubic,
             builder: (context, v, _) => Text(
               'S/ ${v.toStringAsFixed(2)}',
-              style: AppTextStyles.price
-                  .copyWith(fontSize: 16, color: AppColors.warning),
+              style: AppTextStyles.priceSm.copyWith(color: AppColors.warning),
             ),
           ),
         ],
@@ -469,10 +461,12 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                           const SizedBox(width: AppSpacing.sm),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
+                                horizontal: AppSpacing.xs + AppSpacing.xxs,
+                                vertical: AppSpacing.xxs),
                             decoration: BoxDecoration(
                               color: AppColors.primaryLight,
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius:
+                                  BorderRadius.circular(AppSpacing.radiusXs),
                             ),
                             child: Text(
                               '${orden.items.length} ítem${orden.items.length != 1 ? 's' : ''}',
@@ -495,7 +489,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                       if (orden.celular?.trim().isNotEmpty == true)
                         _CelularTappable(celular: orden.celular!.trim()),
                       if (orden.fecha != null) ...[
-                        const SizedBox(height: 3),
+                        const SizedBox(height: AppSpacing.xxs + 1),
                         _FechaAgeBadge(fecha: orden.fecha!),
                       ],
                     ],
@@ -503,10 +497,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                 ),
                 Text(
                   'S/ ${orden.total.toStringAsFixed(2)}',
-                  style: AppTextStyles.price.copyWith(
-                    fontSize: 20,
-                    color: AppColors.primaryDark,
-                  ),
+                  style: AppTextStyles.priceLg
+                      .copyWith(color: AppColors.primaryDark),
                 ),
               ],
             ),
@@ -560,7 +552,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                     ),
                   ],
                 ),
-                const SizedBox(height: AppSpacing.xs + 2),
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
                 if (GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.motorizado &&
                     orden.direccion?.trim().isNotEmpty == true)
                   _DireccionMaps(
@@ -572,7 +564,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                     children: [
                       const Icon(Icons.location_on_outlined,
                           size: 13, color: AppColors.textMuted),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: AppSpacing.xs),
                       Expanded(
                         child: Text(
                           orden.direccion ?? '—',
@@ -589,7 +581,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                     children: [
                       const Icon(Icons.map_outlined,
                           size: 13, color: AppColors.textMuted),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: AppSpacing.xs),
                       Expanded(
                         child: Text(
                           orden.distrito!,
@@ -690,11 +682,10 @@ class _InfoChip extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 12, color: textColor),
-            const SizedBox(width: 4),
+            const SizedBox(width: AppSpacing.xs),
             Text(
               label,
-              style: AppTextStyles.priceLabel.copyWith(
-                  color: textColor, fontWeight: FontWeight.w700, fontSize: 11),
+              style: AppTextStyles.chipLabel.copyWith(color: textColor),
             ),
           ],
         ),
@@ -735,7 +726,7 @@ class _FechaAgeBadge extends StatelessWidget {
         const SizedBox(width: AppSpacing.xs),
         Text(
           label,
-          style: AppTextStyles.notasLabel.copyWith(color: color, fontSize: 11),
+          style: AppTextStyles.chipLabel.copyWith(color: color),
         ),
       ],
     );
@@ -750,15 +741,11 @@ class _CelularTappable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InkWell(
-        // Solo dígitos: filas viejas del Sheet pueden traer espacios o "+51",
-        // y el link wa.me falla con esos caracteres.
-        onTap: () => abrirWhatsAppBusiness(
-          celular: celular.replaceAll(RegExp(r'\D'), ''),
-          mensaje: '',
-        ),
+        // resolverDestinoWhatsApp ya reduce el celular a dígitos.
+        onTap: () => abrirWhatsAppBusiness(celular: celular, mensaje: ''),
         borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -816,12 +803,12 @@ class _DireccionMaps extends StatelessWidget {
         onTap: () => _abrir(context),
         borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
           child: Row(
             children: [
               const Icon(Icons.location_on_outlined,
                   size: 13, color: AppColors.primary),
-              const SizedBox(width: 4),
+              const SizedBox(width: AppSpacing.xs),
               Expanded(
                 child: Text(
                   direccion,

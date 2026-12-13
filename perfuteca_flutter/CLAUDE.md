@@ -96,6 +96,11 @@ Siempre usar estos antes de crear nuevos:
 | `Perfume.stockEstado()` | `lib/models/perfume.dart` | esCritico/esBajo — usado en perfume_card y detalle_perfume_screen |
 | `esCelularPeruValido()` | `lib/core/utils/validators.dart` | Validación celular — usado en nueva_cotizacion_provider y cotizacion_convertir_card |
 | `AppErrorWidget` / `EmptyStateWidget` | `lib/widgets/common/` | No reimplementar por pantalla (ver Widgets reutilizables arriba) |
+| `parsearCesta()` / `lineasCotizacion()` | `lib/models/cesta_parseada.dart` | Texto de items de cotización → `ItemCesta` (match por `[#ID]`, luego nombre) |
+| `convertirCotizacionEnVenta()` / `BorradorVentaStore` | `lib/features/cotizaciones/providers/convertir_cotizacion_provider.dart` | Registro de venta desde cotización + borrador en disco — la card solo es UI |
+| `catalogoFiltradoProvider` | `lib/features/catalogo/providers/catalogo_filtro_provider.dart` | Filtro por marca + orden del catálogo, memoizado |
+
+Pantallas grandes (`nueva_cotizacion_screen`, `historico_tab`, `resumen_tab`) están divididas con `part`/`part of` en subcarpetas homónimas (`nueva_cotizacion/`, `historico/`, `resumen/`): los widgets privados viven ahí.
 
 ## Reglas
 - No lógica de negocio en screens — va en providers o repositories

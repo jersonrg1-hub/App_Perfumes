@@ -75,7 +75,10 @@ class TopPerfume {
     required this.totalMl,
     required this.totalSoles,
     this.cantidad = 0,
+    this.idPerfume = '',
   });
+  // Id normalizado ("7.0" → "7") — sirve para navegar a /catalogo/:id.
+  final String idPerfume;
   final String nombre;
   final String marca;
   final int    totalMl;
@@ -99,6 +102,10 @@ class ResumenStats {
     required this.pendientesCount,
     required this.masVendidosDecants,
     required this.masVendidosCompletos,
+    required this.fecha,
+    this.totalMesPasadoAFecha,
+    this.ventasMesPasadoAFecha,
+    this.pendientesPorEnvio = const {},
   });
   final int    ventasHoy;
   final double totalHoy;
@@ -113,18 +120,56 @@ class ResumenStats {
   final int    pendientesCount;
   final List<TopPerfume> masVendidosDecants;
   final List<TopPerfume> masVendidosCompletos;
+  // Fecha (Perú) con la que se calcularon estos datos. La UI la usa para
+  // etiquetas (mes, "Hoy · …") en vez de nowPeru(): si la app queda abierta
+  // pasada la medianoche, textos y números siguen siendo coherentes.
+  final DateTime fecha;
+  int get diaDelMes => fecha.day;
+  // Mes pasado hasta el mismo día; null si el backend aún no lo envía.
+  final double? totalMesPasadoAFecha;
+  final int?    ventasMesPasadoAFecha;
+  // Órdenes pendientes por Tipo_Envio ("Motorizado", "Shalom", "Otro").
+  final Map<String, int> pendientesPorEnvio;
 
-  double get variacionMes => totalMesPasado > 0
-      ? (totalMes - totalMesPasado) / totalMesPasado * 100
+  bool get comparaAFecha => totalMesPasadoAFecha != null;
+
+  /// Total del mes pasado contra el que se compara el mes en curso.
+  double get totalMesComparable => totalMesPasadoAFecha ?? totalMesPasado;
+  int    get ventasMesComparable => ventasMesPasadoAFecha ?? ventasMesPasado;
+
+  double get variacionMes => totalMesComparable > 0
+      ? (totalMes - totalMesComparable) / totalMesComparable * 100
       : 0;
+
+  /// Promedio diario de los días ya cerrados del mes (excluye hoy, que va
+  /// en curso). Null el día 1: no hay días previos.
+  double? get promedioDiarioMes =>
+      diaDelMes > 1 ? (totalMes - totalHoy) / (diaDelMes - 1) : null;
+
+  double? get variacionHoyVsPromedio {
+    final p = promedioDiarioMes;
+    if (p == null || p <= 0) return null;
+    return (totalHoy - p) / p * 100;
+  }
 }
 
 final resumenStatsProvider = FutureProvider<ResumenStats>((ref) async {
   ref.keepAlive();
   final data        = await ref.watch(resumenBackendProvider.future);
   final perfumesMap = await ref.watch(perfumesMapProvider.future);
+  return resumenStatsFromJson(data, perfumesMap, nowPeru());
+});
 
-  final hoy       = data['hoy']       as Map<String, dynamic>? ?? {};
+/// Mapea la respuesta de /estadisticas/resumen a [ResumenStats].
+/// [hoy] = fecha en Perú (inyectable para tests).
+ResumenStats resumenStatsFromJson(
+  Map<String, dynamic> data,
+  Map<String, dynamic> perfumesMap,
+  DateTime hoy,
+) {
+  final aFecha    = data['mes_pasado_a_fecha'] as Map<String, dynamic>?;
+  final porEnvio  = data['pendientes_por_envio'] as Map<String, dynamic>? ?? {};
+  final hoyData   = data['hoy']       as Map<String, dynamic>? ?? {};
   final mes       = data['mes']       as Map<String, dynamic>? ?? {};
   final mesPasado = data['mes_pasado'] as Map<String, dynamic>? ?? {};
   final pendientesData = data['pendientes'] as int? ?? 0;
@@ -137,8 +182,8 @@ final resumenStatsProvider = FutureProvider<ResumenStats>((ref) async {
       .map((e) => _topPerfumeFromJson(e as Map<String, dynamic>, perfumesMap))
       .toList();
 
-  final ventasHoy = (hoy['ventas'] as num?)?.toInt() ?? 0;
-  final totalHoy  = (hoy['total']  as num?)?.toDouble() ?? 0;
+  final ventasHoy = (hoyData['ventas'] as num?)?.toInt() ?? 0;
+  final totalHoy  = (hoyData['total']  as num?)?.toDouble() ?? 0;
   final ventasMes = (mes['ventas'] as num?)?.toInt() ?? 0;
   final totalMes  = (mes['total']  as num?)?.toDouble() ?? 0;
 
@@ -146,7 +191,7 @@ final resumenStatsProvider = FutureProvider<ResumenStats>((ref) async {
     ventasHoy:         ventasHoy,
     totalHoy:          totalHoy,
     ticketPromedioHoy: ventasHoy > 0 ? totalHoy / ventasHoy : 0,
-    mlHoy:             (hoy['ml'] as num?)?.toInt() ?? 0,
+    mlHoy:             (hoyData['ml'] as num?)?.toInt() ?? 0,
     ventasMes:         ventasMes,
     totalMes:          totalMes,
     ticketPromedioMes: ventasMes > 0 ? totalMes / ventasMes : 0,
@@ -156,8 +201,14 @@ final resumenStatsProvider = FutureProvider<ResumenStats>((ref) async {
     pendientesCount:   pendientesData,
     masVendidosDecants:   masVendidosDecants,
     masVendidosCompletos: masVendidosCompletos,
+    fecha:                DateTime(hoy.year, hoy.month, hoy.day),
+    totalMesPasadoAFecha:  (aFecha?['total']  as num?)?.toDouble(),
+    ventasMesPasadoAFecha: (aFecha?['ventas'] as num?)?.toInt(),
+    pendientesPorEnvio: {
+      for (final e in porEnvio.entries) e.key: (e.value as num?)?.toInt() ?? 0,
+    },
   );
-});
+}
 
 // ── Tamaños ───────────────────────────────────────────────────────────────────
 
@@ -266,6 +317,18 @@ class SemanaStat {
   double get variacionSemana => totalSemanaAnterior > 0
       ? (total - totalSemanaAnterior) / totalSemanaAnterior * 100
       : 0;
+
+  /// Índice en [porDia] del día con más ingresos; null si no hubo ventas.
+  int? get mejorDiaIdx {
+    int? idx;
+    for (var i = 0; i < porDia.length; i++) {
+      if (porDia[i].total > 0 &&
+          (idx == null || porDia[i].total > porDia[idx].total)) {
+        idx = i;
+      }
+    }
+    return idx;
+  }
 }
 
 final semanaStatsProvider = FutureProvider<SemanaStat>((ref) async {
@@ -476,6 +539,8 @@ TopPerfume _topPerfumeFromJson(Map<String, dynamic> e, Map<String, dynamic> perf
   final normId = double.tryParse(id)?.toInt().toString() ?? id;
   final p      = perfumesMap[normId];
   return TopPerfume(
+    // Solo navegable si sigue en el catálogo (si no, el detalle daría 404).
+    idPerfume:  p != null ? normId : '',
     nombre:     p?.nombre ?? 'Perfume #$id',
     marca:      p?.marca  ?? '',
     totalMl:    (e['total_ml']    as num?)?.toInt()    ?? 0,

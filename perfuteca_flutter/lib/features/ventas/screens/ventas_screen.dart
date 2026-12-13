@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
 import 'package:perfuteca/features/cotizaciones/screens/nueva_cotizacion_screen.dart';
 import 'package:perfuteca/features/ventas/providers/cotizaciones_hoy_provider.dart';
+import 'package:perfuteca/features/ventas/screens/agradecer_screen.dart';
 import 'package:perfuteca/features/ventas/screens/cotizaciones_hoy_screen.dart';
 import 'package:perfuteca/features/ventas/screens/pendientes_screen.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
@@ -22,12 +23,12 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
   late final TabController _tab;
   bool _refreshing = false;
 
-  static const _subtitulos = ['Hoy', 'Cotización', 'Pendientes'];
+  static const _subtitulos = ['Hoy', 'Cotización', 'Pendientes', 'Agradecer'];
 
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 3, vsync: this);
+    _tab = TabController(length: 4, vsync: this);
     // Repinta el título con el sub-tab activo también cuando el usuario
     // cambia de tab con swipe (ventasTabProvider solo cubre el cambio
     // programático vía animateTo).
@@ -45,6 +46,8 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
   Future<void> _onRefresh() async {
     setState(() => _refreshing = true);
     ref.invalidate(pendientesProvider);
+    ref.read(agradecimientoRemovidosProvider.notifier).state = const {};
+    ref.invalidate(porAgradecerProvider);
     ref.invalidate(cotizacionesHoyProvider);
     ref.invalidate(cotizacionesDelDiaProvider);
     var ok = true;
@@ -52,6 +55,7 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
       final catalogoNotifier = ref.read(catalogoProvider.notifier);
       await Future.wait([
         ref.read(pendientesProvider.future),
+        ref.read(porAgradecerProvider.future),
         ref.read(cotizacionesHoyProvider.future),
         // refresh() invalida el cache del backend (Sheets → API, hasta 30min
         // TTL) antes de recargar — sin esto, perfumes agregados en Sheets no
@@ -136,6 +140,11 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
               text: 'Pendientes',
               icon: _PendientesBadge(),
             ),
+            Tab(
+              iconMargin: EdgeInsets.only(bottom: 2),
+              text: 'Agradecer',
+              icon: _AgradecerBadge(),
+            ),
           ],
         ),
       ),
@@ -146,6 +155,7 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
           CotizacionesHoyScreen(),
           NuevaCotizacionScreen(),
           PendientesScreen(),
+          AgradecerScreen(),
         ],
       ),
     );
@@ -171,3 +181,23 @@ class _PendientesBadge extends ConsumerWidget {
   }
 }
 
+
+/// Badge de órdenes por agradecer — descuenta las ya ocultadas optimistamente.
+class _AgradecerBadge extends ConsumerWidget {
+  const _AgradecerBadge();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ids = ref.watch(porAgradecerProvider.select(
+      (a) => (a.valueOrNull ?? const []).map((v) => v.idCompra).toSet(),
+    ));
+    final removidos = ref.watch(agradecimientoRemovidosProvider);
+    final count = ids.difference(removidos).length;
+    return Badge(
+      isLabelVisible: count > 0,
+      backgroundColor: AppColors.whatsappDark,
+      label: Text('$count'),
+      child: const Icon(Icons.favorite_border_rounded, size: 18),
+    );
+  }
+}

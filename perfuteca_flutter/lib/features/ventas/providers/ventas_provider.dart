@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
+import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/venta.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // Permite que widgets hijos cambien el tab activo de VentasScreen
 final ventasTabProvider = StateProvider<int>((ref) => 0);
@@ -112,6 +114,165 @@ final pendientesProvider = FutureProvider<List<VentaResponse>>((ref) {
   return ref.watch(ventasRepositoryProvider).getPendientes();
 });
 
+// ── Ventas por agradecer ──────────────────────────────────────────────────────
+
+final porAgradecerProvider = FutureProvider<List<VentaResponse>>((ref) {
+  return ref.watch(ventasRepositoryProvider).getPorAgradecer();
+});
+
+/// IDs de órdenes ocultadas optimistamente en "Agradecer" (enviadas/omitidas)
+/// antes de que el API confirme. Público porque también lo lee el badge de
+/// la pestaña en ventas_screen.
+final agradecimientoRemovidosProvider =
+    StateProvider<Set<String>>((ref) => const {});
+
+class AgradecimientoNotifier extends Notifier<void> {
+  @override
+  void build() {}
+
+  /// Retorna true si el API confirmó. No invalida porAgradecerProvider: la
+  /// tarjeta ya se ocultó vía agradecimientoRemovidosProvider, refetchear
+  /// solo agregaría un parpadeo.
+  Future<bool> marcar({
+    required String idVenta,
+    required String valor,
+    required List<int> filasSheet,
+  }) async {
+    try {
+      await ref.read(ventasRepositoryProvider).marcarAgradecimiento(
+            idVenta: idVenta,
+            valor: valor,
+            filasSheet: filasSheet,
+          );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Marca varias órdenes con [valor]. Secuencial a propósito: cada PUT
+  /// escribe en Sheets y el backend corre con 1 worker — en paralelo solo
+  /// arriesga rate limit. Retorna los idCompra que fallaron.
+  Future<List<String>> marcarVarias({
+    required List<OrdenAgrupada> ordenes,
+    required String valor,
+  }) async {
+    final fallidas = <String>[];
+    for (final o in ordenes) {
+      final ok =
+          await marcar(idVenta: o.idCompra, valor: valor, filasSheet: o.filas);
+      if (!ok) fallidas.add(o.idCompra);
+    }
+    return fallidas;
+  }
+}
+
+final agradecimientoProvider =
+    NotifierProvider<AgradecimientoNotifier, void>(AgradecimientoNotifier.new);
+
+/// IDs de órdenes removidas optimísticamente (Entregado/Anulado) antes de
+/// que el API confirme. Se limpia al refrescar.
+final pendientesRemovidosProvider =
+    StateProvider<Set<String>>((ref) => const {});
+
+/// Grupo de envío para separar pendientes. [otros] cubre órdenes sin tipo de
+/// envío o con un valor distinto a Shalom/Motorizado, así ninguna se pierde.
+enum GrupoEnvio {
+  motorizado('Motorizado'),
+  shalom('Shalom'),
+  otros('Otros');
+
+  const GrupoEnvio(this.label);
+  final String label;
+
+  static GrupoEnvio de(String? tipoEnvio) {
+    final t = (tipoEnvio ?? '').trim().toLowerCase();
+    if (t.contains('shalom')) return GrupoEnvio.shalom;
+    if (t.contains('motor')) return GrupoEnvio.motorizado;
+    return GrupoEnvio.otros;
+  }
+}
+
+/// Pendientes ya agrupados por orden y separados por tipo de envío.
+class PendientesAgrupados {
+  const PendientesAgrupados(this.porGrupo);
+  final Map<GrupoEnvio, List<OrdenAgrupada>> porGrupo;
+
+  bool get vacio => porGrupo.values.every((l) => l.isEmpty);
+
+  /// Motorizado y Shalom siempre; "Otros" solo si tiene órdenes.
+  List<GrupoEnvio> get grupos => [
+        GrupoEnvio.motorizado,
+        GrupoEnvio.shalom,
+        if (porGrupo[GrupoEnvio.otros]!.isNotEmpty) GrupoEnvio.otros,
+      ];
+
+  List<OrdenAgrupada> de(GrupoEnvio g) => porGrupo[g]!;
+
+  /// Grupo a mostrar: el que eligió la usuaria si sigue disponible; si nunca
+  /// eligió (o "Otros" desapareció), el primero que tenga órdenes.
+  GrupoEnvio activo(GrupoEnvio? elegido) {
+    final disponibles = grupos;
+    if (elegido != null && disponibles.contains(elegido)) return elegido;
+    return disponibles.firstWhere(
+      (g) => porGrupo[g]!.isNotEmpty,
+      orElse: () => GrupoEnvio.motorizado,
+    );
+  }
+}
+
+/// Mantiene loading/error de [pendientesProvider]; agrupa, excluye las
+/// removidas optimísticamente y ordena de más antigua a más nueva.
+final pendientesAgrupadosProvider =
+    Provider<AsyncValue<PendientesAgrupados>>((ref) {
+  final removidos = ref.watch(pendientesRemovidosProvider);
+  return ref.watch(pendientesProvider).whenData((ventas) {
+    final porGrupo = {for (final g in GrupoEnvio.values) g: <OrdenAgrupada>[]};
+    final ordenes = agruparOrdenes(ventas)
+        .where((o) => !removidos.contains(o.idCompra))
+        .toList()
+      ..sort((a, b) => (a.fecha ?? '').compareTo(b.fecha ?? ''));
+    for (final o in ordenes) {
+      porGrupo[GrupoEnvio.de(o.tipoEnvio)]!.add(o);
+    }
+    return PendientesAgrupados(porGrupo);
+  });
+});
+
+/// Último grupo elegido en Pendientes, guardado en SharedPreferences para
+/// que se mantenga al salir de la pantalla o cerrar la app. null = nunca
+/// eligió (se usa el primer grupo con órdenes).
+class GrupoEnvioElegidoNotifier extends Notifier<GrupoEnvio?> {
+  static const _key = 'pendientes_grupo_envio';
+  bool _elegidoEnSesion = false;
+
+  @override
+  GrupoEnvio? build() {
+    _cargar();
+    return null;
+  }
+
+  Future<void> _cargar() async {
+    final prefs = await SharedPreferences.getInstance();
+    final guardado = prefs.getString(_key);
+    // Si la usuaria ya tocó el selector mientras cargaba, gana su elección.
+    if (_elegidoEnSesion || guardado == null) return;
+    final g = GrupoEnvio.values.where((g) => g.name == guardado).firstOrNull;
+    if (g != null) state = g;
+  }
+
+  Future<void> elegir(GrupoEnvio g) async {
+    _elegidoEnSesion = true;
+    state = g;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, g.name);
+  }
+}
+
+final grupoEnvioElegidoProvider =
+    NotifierProvider<GrupoEnvioElegidoNotifier, GrupoEnvio?>(
+        GrupoEnvioElegidoNotifier.new);
+
 // ── Actualizar estado de venta ────────────────────────────────────────────────
 
 class EstadoVentaNotifier extends AsyncNotifier<void> {
@@ -132,6 +293,7 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
       );
       // Invalida cache para refrescar listas
       ref.invalidate(pendientesProvider);
+      ref.invalidate(porAgradecerProvider);
       ref.invalidate(historialProvider);
       ref.invalidate(resumenBackendProvider);
       ref.invalidate(ventasDelDiaProvider);

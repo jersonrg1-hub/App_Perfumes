@@ -1128,6 +1128,19 @@ class _MlBtnState extends State<_MlBtn> with SingleTickerProviderStateMixin {
 
 // ── Paso 3: Resumen + confirmar ───────────────────────────────────────────────
 
+// Estilos del bloque de total (fondo primaryDark) — derivados de tokens del
+// design system en vez de TextStyle/Colors.white* sueltos.
+final _onDarkLabel = AppTextStyles.priceLabel
+    .copyWith(color: AppColors.surface.withValues(alpha: 0.55));
+final _onDarkValue = AppTextStyles.body.copyWith(
+    color: AppColors.surface.withValues(alpha: 0.75),
+    fontWeight: FontWeight.w600,
+    height: 1.2);
+final _onDarkTotalLabel = AppTextStyles.notasLabel
+    .copyWith(color: AppColors.surface.withValues(alpha: 0.75));
+final _onDarkTotalValue =
+    AppTextStyles.metricValue.copyWith(color: AppColors.surface);
+
 class _Paso3 extends ConsumerStatefulWidget {
   const _Paso3({required this.onAnterior, required this.onGuardar});
   final VoidCallback onAnterior;
@@ -1255,18 +1268,18 @@ class _Paso3State extends ConsumerState<_Paso3> {
                   color: AppColors.errorSurface,
                   borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    Icon(Icons.delete_rounded, color: AppColors.error, size: 20),
-                    SizedBox(width: 4),
+                    const Icon(Icons.delete_rounded,
+                        color: AppColors.error, size: 20),
+                    const SizedBox(width: AppSpacing.xs),
                     Text('Eliminar',
-                        style: TextStyle(
+                        style: AppTextStyles.bodySmall.copyWith(
                           color: AppColors.error,
-                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                         )),
-                    SizedBox(width: AppSpacing.sm),
+                    const SizedBox(width: AppSpacing.sm),
                   ],
                 ),
               ),
@@ -1548,100 +1561,56 @@ class _Paso3State extends ConsumerState<_Paso3> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'SUBTOTAL',
-                      style: TextStyle(
-                        color: Colors.white54,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
+                    Text('SUBTOTAL', style: _onDarkLabel),
                     Text(
                       algunDescuento
                           ? 'S/ ${subtotalOriginal.toStringAsFixed(2)}'
                           : 'S/ ${subtotal.toStringAsFixed(2)}',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                      style: _onDarkValue.copyWith(
                         decoration: algunDescuento ? TextDecoration.lineThrough : null,
-                        decorationColor: Colors.white54,
+                        decorationColor: _onDarkLabel.color,
                       ),
                     ),
                   ],
                 ),
                 if (algunDescuento) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: AppSpacing.xs),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'DESCUENTO -10%',
-                        style: TextStyle(
-                          color: Colors.white54,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
+                      Text('DESCUENTO -10%', style: _onDarkLabel),
                       Text(
                         '-S/ ${ahorro.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          color: AppColors.successOnDark,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: _onDarkValue.copyWith(
+                            color: AppColors.successOnDark),
                       ),
                     ],
                   ),
                 ],
                 if (conDelivery) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: AppSpacing.xs),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'DELIVERY',
-                        style: TextStyle(
-                          color: Colors.white54,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
+                      Text('DELIVERY', style: _onDarkLabel),
                       Text(
                         'S/ ${montoDelivery.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: _onDarkValue,
                       ),
                     ],
                   ),
-                  const Divider(color: Colors.white24, height: 16),
+                  Divider(
+                      color: AppColors.surface.withValues(alpha: 0.24),
+                      height: AppSpacing.lg),
                 ],
-                const SizedBox(height: 4),
+                const SizedBox(height: AppSpacing.xs),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'TOTAL COTIZACIÓN',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
+                    Text('TOTAL COTIZACIÓN', style: _onDarkTotalLabel),
                     Text(
                       'S/ ${totalConDelivery.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: _onDarkTotalValue,
                     ),
                   ],
                 ),
@@ -1892,15 +1861,17 @@ class _TicketExitoState extends State<_TicketExito>
               indicesConDescuento: widget.indicesConDescuento,
             ),
             const SizedBox(height: AppSpacing.lg),
+            // Enviar es lo siguiente que se hace casi siempre tras guardar —
+            // acción primaria (rellena). "Nueva cotización" queda secundaria.
             SizedBox(
               width: double.infinity,
-              child: OutlinedButton.icon(
+              child: FilledButton.icon(
                 onPressed: _abrirWhatsApp,
                 icon: const Icon(Icons.send_rounded, size: 18),
                 label: const Text('Enviar por WhatsApp'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.whatsapp,
-                  side: const BorderSide(color: AppColors.whatsapp),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.whatsappDark,
+                  foregroundColor: AppColors.surface,
                   padding:
                       const EdgeInsets.symmetric(vertical: AppSpacing.md),
                 ),
@@ -1909,11 +1880,13 @@ class _TicketExitoState extends State<_TicketExito>
             const SizedBox(height: AppSpacing.sm),
             SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
+              child: OutlinedButton.icon(
                 onPressed: widget.onNueva,
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('Nueva cotización'),
-                style: FilledButton.styleFrom(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primaryDark,
+                  side: const BorderSide(color: AppColors.primary),
                   padding:
                       const EdgeInsets.symmetric(vertical: AppSpacing.md),
                 ),
@@ -2086,6 +2059,10 @@ class _CestaPanelState extends State<_CestaPanel> {
 
 // ── Ticket de recibo (F: más compacto, ID prominente) ────────────────────────
 
+// bodySmall con interlineado reducido (1.4 → 1.2) — el recibo es denso a
+// propósito, el 1.4 de bodySmall agregaba ~3px por fila.
+final _receiptText = AppTextStyles.bodySmall.copyWith(height: 1.2);
+
 class _ReceiptCard extends StatelessWidget {
   const _ReceiptCard({
     required this.idCotizacion,
@@ -2126,37 +2103,36 @@ class _ReceiptCard extends StatelessWidget {
                 // cabecera con icono + ID badge prominente con fondo primary
                 Row(
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(Icons.local_florist_rounded,
+                        const Icon(Icons.local_florist_rounded,
                             size: 13, color: AppColors.primary),
-                        SizedBox(width: 5),
+                        const SizedBox(width: AppSpacing.xs),
                         Text(
                           'PERFUTECA',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w900,
+                          style: AppTextStyles.heading2.copyWith(
                             color: AppColors.primaryDark,
                             letterSpacing: 2,
+                            height: 1,
                           ),
                         ),
                       ],
                     ),
                     const Spacer(),
-                    // ID badge fondo primary, texto blanco — más visible
+                    // ID badge fondo primary, texto claro — más visible
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
+                          horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
                       decoration: BoxDecoration(
                         color: AppColors.primary,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius:
+                            BorderRadius.circular(AppSpacing.radiusSm),
                       ),
                       child: Text(
                         idCotizacion,
-                        style: const TextStyle(
-                          fontSize: 12,
+                        style: _receiptText.copyWith(
                           fontWeight: FontWeight.w800,
-                          color: Colors.white,
+                          color: AppColors.surface,
                           letterSpacing: 0.5,
                         ),
                       ),
@@ -2173,13 +2149,12 @@ class _ReceiptCard extends StatelessWidget {
                           : Icons.alternate_email_rounded,
                       size: 12, color: AppColors.textMuted,
                     ),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: AppSpacing.xs),
                     Text(
                       celular.isNotEmpty
                           ? celular
                           : '@${_sinArroba(alias ?? '')}',
-                      style: const TextStyle(
-                        fontSize: 12,
+                      style: _receiptText.copyWith(
                         fontWeight: FontWeight.w600,
                         color: AppColors.textSecondary,
                       ),
@@ -2196,17 +2171,16 @@ class _ReceiptCard extends StatelessWidget {
                   final precioMostrado =
                       conDescuento ? precioConDescuento(i.precio) : i.precio;
                   return Padding(
-                  padding: const EdgeInsets.only(bottom: 5),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                   child: Row(
                     children: [
                       const Icon(Icons.local_florist_outlined,
                           size: 10, color: AppColors.primary),
-                      const SizedBox(width: 5),
+                      const SizedBox(width: AppSpacing.xs),
                       Expanded(
                         child: Text(
                           '${i.perfume.nombre}  ${i.ml}ml',
-                          style: const TextStyle(
-                            fontSize: 12,
+                          style: _receiptText.copyWith(
                             color: AppColors.textPrimary,
                             fontWeight: FontWeight.w500,
                           ),
@@ -2215,18 +2189,15 @@ class _ReceiptCard extends StatelessWidget {
                       if (conDescuento) ...[
                         Text(
                           'S/ ${i.precio.toStringAsFixed(2)}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textMuted,
+                          style: _receiptText.copyWith(
                             decoration: TextDecoration.lineThrough,
                           ),
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: AppSpacing.xs),
                       ],
                       Text(
                         'S/ ${precioMostrado.toStringAsFixed(2)}',
-                        style: TextStyle(
-                          fontSize: 12,
+                        style: _receiptText.copyWith(
                           fontWeight: FontWeight.w700,
                           color: conDescuento
                               ? AppColors.success
@@ -2239,28 +2210,24 @@ class _ReceiptCard extends StatelessWidget {
                 }),
                 if (costoDelivery > 0)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 5),
+                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                     child: Row(
                       children: [
                         const Icon(Icons.delivery_dining_rounded,
                             size: 10, color: AppColors.textMuted),
-                        const SizedBox(width: 5),
-                        const Expanded(
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
                           child: Text(
                             'Delivery',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textMuted,
+                            style: _receiptText.copyWith(
                               fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
                         Text(
                           '+ S/ ${costoDelivery.toStringAsFixed(2)}',
-                          style: const TextStyle(
-                            fontSize: 12,
+                          style: _receiptText.copyWith(
                             fontWeight: FontWeight.w600,
-                            color: AppColors.textMuted,
                           ),
                         ),
                       ],
@@ -2273,23 +2240,16 @@ class _ReceiptCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const Text(
+                    Text(
                       'TOTAL',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
+                      style: AppTextStyles.notasLabel.copyWith(
                         color: AppColors.textMuted,
                         letterSpacing: 2,
                       ),
                     ),
                     Text(
                       'S/ ${total.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.primaryDark,
-                        height: 1,
-                      ),
+                      style: AppTextStyles.metricValueLg.copyWith(height: 1),
                     ),
                   ],
                 ),

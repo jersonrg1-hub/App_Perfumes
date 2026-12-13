@@ -1311,7 +1311,7 @@ class _CartaExito extends StatelessWidget {
               child: FilledButton.icon(
                 onPressed: _enviarComunidad,
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.whatsapp,
+                  backgroundColor: AppColors.whatsappDark,
                   padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
                 icon: const Icon(Icons.send_rounded, size: 16),

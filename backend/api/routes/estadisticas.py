@@ -100,6 +100,13 @@ def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
     sem_ant_df = entregadas[
         _valid & (_fechas_date >= inicio_ant) & (_fechas_date <= fin_ant)
     ]
+    # Semana anterior hasta el mismo día de la semana (lunes→hoy-7): la
+    # semana en curso va por la mitad, compararla contra la semana pasada
+    # completa daba caídas falsas los primeros días.
+    sem_ant_a_fecha_df = entregadas[
+        _valid & (_fechas_date >= inicio_ant)
+        & (_fechas_date <= hoy - timedelta(days=7))
+    ]
 
     # Tamaños y top perfumes del mes — mismos helpers que /historico, así
     # ambos endpoints agregan Ml_Vendido/ID_Perfume de forma idéntica y no
@@ -137,6 +144,7 @@ def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
         "pendientes": pendientes_count,
         "semanal": semanal,
         "semana_anterior_total": sem_total_ant,
+        "semana_anterior_a_fecha_total": _soles(sem_ant_a_fecha_df),
         "variacion_semana_pct": (
             (sem_total_act - sem_total_ant) / sem_total_ant * 100
             if sem_total_ant > 0 else 0.0
@@ -158,6 +166,7 @@ def _empty_resumen(pendientes_count: int) -> dict:
         "pendientes": pendientes_count,
         "semanal": [],
         "semana_anterior_total": 0.0,
+        "semana_anterior_a_fecha_total": 0.0,
         "variacion_semana_pct": 0.0,
         "tamanios": [],
         "top_perfumes": [],

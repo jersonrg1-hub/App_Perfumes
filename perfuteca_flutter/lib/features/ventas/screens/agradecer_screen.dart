@@ -95,8 +95,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(porAgradecerProvider);
-    final removidos = ref.watch(agradecimientoRemovidosProvider);
+    final async = ref.watch(agradecerOrdenesProvider);
 
     Future<void> onRefresh() async {
       ref.read(agradecimientoRemovidosProvider.notifier).state = const {};
@@ -115,16 +114,9 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
           ref.invalidate(porAgradecerProvider);
         },
       ),
-      data: (ventas) {
+      data: (datos) {
         // Más recientes primero — se agradece lo último que se entregó.
-        final ordenes = agruparOrdenes(ventas)
-            .where((o) => !removidos.contains(o.idCompra))
-            .toList()
-          ..sort((a, b) => (b.fecha ?? '').compareTo(a.fecha ?? ''));
-        final vencidas = ordenes.where((o) {
-          final d = diasDesdeVenta(o.fecha);
-          return d != null && d >= diasAgradecimientoVencido;
-        }).toList();
+        final (:ordenes, :vencidas) = datos;
         // Banner arriba como item 0 de la lista, solo si hay vencidas.
         final offset = vencidas.isEmpty ? 0 : 1;
 

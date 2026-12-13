@@ -251,6 +251,10 @@ class _CotizacionConvertirCardState
     // el widget ya no está en pantalla.
     final container = ProviderScope.containerOf(context, listen: false);
     final navigator = Navigator.of(context);
+    // Snapshot también de la cotización: ListView.builder reutiliza sus
+    // elementos por índice, así que tras el await este State puede tener un
+    // widget.cotizacion distinto (otra cotización) si la lista se reordenó.
+    final cotizacion = widget.cotizacion;
     // Snapshot de los campos del form — leerlos de los controllers después
     // de un await es fragil si la card se desmonta (dispose() ya corrió).
     final comprador  = _compradorCtrl.text.trim();
@@ -263,7 +267,7 @@ class _CotizacionConvertirCardState
 
     final resultado = await convertirCotizacionEnVenta(
       container,
-      cotizacion: widget.cotizacion,
+      cotizacion: cotizacion,
       comprador:  comprador,
       celular:    celular,
       direccion:  direccion,
@@ -295,7 +299,7 @@ class _CotizacionConvertirCardState
             navigator.context,
             container:    container,
             idVenta:      idVenta,
-            idCotizacion: widget.cotizacion.idCotizacion,
+            idCotizacion: cotizacion.idCotizacion,
             cesta:        cesta,
             comprador:    comprador,
             celular:      celular,
@@ -303,8 +307,8 @@ class _CotizacionConvertirCardState
             direccion:    direccion,
             distrito:     distrito,
             metodoPago:   metodoPago,
-            itemsStr:     widget.cotizacion.items ?? '',
-            total:        widget.cotizacion.total ?? 0,
+            itemsStr:     cotizacion.items ?? '',
+            total:        cotizacion.total ?? 0,
             estadoSincOkInicial: syncOk,
           );
         }

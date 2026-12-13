@@ -149,6 +149,22 @@ class AgradecimientoNotifier extends Notifier<void> {
       return false;
     }
   }
+
+  /// Marca varias órdenes con [valor]. Secuencial a propósito: cada PUT
+  /// escribe en Sheets y el backend corre con 1 worker — en paralelo solo
+  /// arriesga rate limit. Retorna los idCompra que fallaron.
+  Future<List<String>> marcarVarias({
+    required List<OrdenAgrupada> ordenes,
+    required String valor,
+  }) async {
+    final fallidas = <String>[];
+    for (final o in ordenes) {
+      final ok =
+          await marcar(idVenta: o.idCompra, valor: valor, filasSheet: o.filas);
+      if (!ok) fallidas.add(o.idCompra);
+    }
+    return fallidas;
+  }
 }
 
 final agradecimientoProvider =

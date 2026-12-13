@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/utils/antiguedad_venta.dart';
 import 'package:perfuteca/core/utils/mensaje_agradecimiento.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
@@ -32,6 +33,66 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
   // Órdenes que ya reprodujeron su animación de entrada (ver PendientesScreen).
   final Set<String> _yaAnimadas = {};
 
+  // Evita doble-tap en "Omitir todas" mientras corren los PUT.
+  bool _omitiendoVencidas = false;
+
+  /// Omite en lote las órdenes con [diasAgradecimientoVencido]+ días.
+  /// Mismo patrón optimista que _AgradecerCard._resolver: ocultar, marcar,
+  /// revertir las fallidas, y ofrecer Deshacer.
+  Future<void> _omitirVencidas(List<OrdenAgrupada> vencidas) async {
+    if (_omitiendoVencidas || vencidas.isEmpty) return;
+    setState(() => _omitiendoVencidas = true);
+
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final removidos = container.read(agradecimientoRemovidosProvider.notifier);
+    final notifier = container.read(agradecimientoProvider.notifier);
+    final ids = vencidas.map((o) => o.idCompra).toSet();
+
+    removidos.update((s) => {...s, ...ids});
+    final fallidas =
+        await notifier.marcarVarias(ordenes: vencidas, valor: 'Omitido');
+
+    if (mounted) setState(() => _omitiendoVencidas = false);
+
+    if (fallidas.isNotEmpty) {
+      removidos.update((s) => {...s}..removeAll(fallidas));
+      container.invalidate(porAgradecerProvider);
+    }
+    final ok = vencidas.where((o) => !fallidas.contains(o.idCompra)).toList();
+    if (ok.isEmpty) {
+      messenger.showSnackBar(const SnackBar(
+        content: Text('Error al omitir las ventas antiguas'),
+        backgroundColor: AppColors.error,
+      ));
+      return;
+    }
+
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 8),
+      content: Text(fallidas.isEmpty
+          ? '${ok.length} venta${ok.length != 1 ? 's' : ''} omitida${ok.length != 1 ? 's' : ''}'
+          : '${ok.length} omitidas · ${fallidas.length} con error'),
+      action: SnackBarAction(
+        label: 'Deshacer',
+        onPressed: () async {
+          final okIds = ok.map((o) => o.idCompra).toSet();
+          removidos.update((s) => {...s}..removeAll(okIds));
+          final fallUndo =
+              await notifier.marcarVarias(ordenes: ok, valor: 'Pendiente');
+          // Refetch siempre (ver Deshacer en _AgradecerCard).
+          container.invalidate(porAgradecerProvider);
+          if (fallUndo.isNotEmpty) {
+            messenger.showSnackBar(SnackBar(
+              content: Text('No se pudieron restaurar ${fallUndo.length}'),
+              backgroundColor: AppColors.error,
+            ));
+          }
+        },
+      ),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(porAgradecerProvider);
@@ -60,6 +121,12 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
             .where((o) => !removidos.contains(o.idCompra))
             .toList()
           ..sort((a, b) => (b.fecha ?? '').compareTo(a.fecha ?? ''));
+        final vencidas = ordenes.where((o) {
+          final d = diasDesdeVenta(o.fecha);
+          return d != null && d >= diasAgradecimientoVencido;
+        }).toList();
+        // Banner arriba como item 0 de la lista, solo si hay vencidas.
+        final offset = vencidas.isEmpty ? 0 : 1;
 
         if (ordenes.isEmpty) {
           return RefreshIndicator(
@@ -90,8 +157,16 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
               horizontal: AppSpacing.md,
               vertical: AppSpacing.sm,
             ),
-            itemCount: ordenes.length,
-            itemBuilder: (_, i) {
+            itemCount: ordenes.length + offset,
+            itemBuilder: (_, idx) {
+              if (idx < offset) {
+                return _VencidasBanner(
+                  cantidad: vencidas.length,
+                  procesando: _omitiendoVencidas,
+                  onOmitir: () => _omitirVencidas(vencidas),
+                );
+              }
+              final i = idx - offset;
               final id = ordenes[i].idCompra;
               return StaggeredListItem(
                 key: ValueKey(id),
@@ -239,6 +314,10 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                       '${orden.celular != null ? ' · ${orden.celular}' : ''}',
                       style: AppTextStyles.bodySmall,
                     ),
+                    if (diasDesdeVenta(orden.fecha) case final dias?) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      _AntiguedadChip(dias: dias),
+                    ],
                     if (orden.esClienteRecurrente) ...[
                       const SizedBox(height: AppSpacing.xs),
                       Row(
@@ -321,6 +400,94 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Aviso arriba de la lista: N ventas con 15+ días y botón para omitirlas.
+class _VencidasBanner extends StatelessWidget {
+  const _VencidasBanner({
+    required this.cantidad,
+    required this.procesando,
+    required this.onOmitir,
+  });
+
+  final int cantidad;
+  final bool procesando;
+  final VoidCallback onOmitir;
+
+  @override
+  Widget build(BuildContext context) {
+    final plural = cantidad != 1;
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceVariant,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.history_rounded,
+              size: 18, color: AppColors.textMuted),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              '$cantidad venta${plural ? 's' : ''} con más de '
+              '$diasAgradecimientoVencido días',
+              style: AppTextStyles.bodySmall
+                  .copyWith(color: AppColors.textSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: procesando ? null : onOmitir,
+            style: TextButton.styleFrom(foregroundColor: AppColors.primaryDark),
+            child: procesando
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: AppColors.primaryDark),
+                  )
+                : Text(plural ? 'Omitir todas' : 'Omitir'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pill "hace N días": dorado = momento ideal, apagado = ya tarde.
+class _AntiguedadChip extends StatelessWidget {
+  const _AntiguedadChip({required this.dias});
+  final int dias;
+
+  @override
+  Widget build(BuildContext context) {
+    final (fondo, texto) = switch (nivelAntiguedad(dias)) {
+      NivelAntiguedad.ideal => (AppColors.goldLight, AppColors.goldDark),
+      NivelAntiguedad.normal => (AppColors.primaryPale, AppColors.textMuted),
+      NivelAntiguedad.vencido => (AppColors.surfaceVariant, AppColors.textFaint),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm, vertical: AppSpacing.xs / 2),
+      decoration: BoxDecoration(
+        color: fondo,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.schedule_rounded, size: 12, color: texto),
+          const SizedBox(width: AppSpacing.xs),
+          Text(
+            textoAntiguedad(dias),
+            style: AppTextStyles.bodySmall.copyWith(color: texto),
           ),
         ],
       ),

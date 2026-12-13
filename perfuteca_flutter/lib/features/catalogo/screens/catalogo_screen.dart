@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:perfuteca/features/catalogo/providers/catalogo_filtro_provider.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
-import 'package:perfuteca/models/perfume.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
 import 'package:perfuteca/theme/app_text_styles.dart';
@@ -12,19 +12,22 @@ import 'package:perfuteca/widgets/perfume/perfume_card.dart';
 
 // ── Ordenamiento ──────────────────────────────────────────────────────────────
 
-enum _Sort {
-  nombre('Nombre A-Z',    Icons.sort_by_alpha_rounded),
-  precioAsc('Precio ↑',  Icons.arrow_upward_rounded),
-  precioDesc('Precio ↓', Icons.arrow_downward_rounded),
-  stock('Más stock',     Icons.inventory_2_outlined);
+// Presentación del orden (el enum y la lógica viven en catalogo_filtro_provider).
+extension on CatalogoOrden {
+  String get label => switch (this) {
+        CatalogoOrden.nombre     => 'Nombre A-Z',
+        CatalogoOrden.precioAsc  => 'Precio ↑',
+        CatalogoOrden.precioDesc => 'Precio ↓',
+        CatalogoOrden.stock      => 'Más stock',
+      };
 
-  const _Sort(this.label, this.icon);
-  final String   label;
-  final IconData icon;
+  IconData get icon => switch (this) {
+        CatalogoOrden.nombre     => Icons.sort_by_alpha_rounded,
+        CatalogoOrden.precioAsc  => Icons.arrow_upward_rounded,
+        CatalogoOrden.precioDesc => Icons.arrow_downward_rounded,
+        CatalogoOrden.stock      => Icons.inventory_2_outlined,
+      };
 }
-
-double _minPrecio(Perfume p) =>
-    p.precios.isEmpty ? double.infinity : p.precios.values.reduce((a, b) => a < b ? a : b);
 
 // ── Pantalla ──────────────────────────────────────────────────────────────────
 
@@ -37,8 +40,6 @@ class CatalogoScreen extends ConsumerStatefulWidget {
 
 class _CatalogoScreenState extends ConsumerState<CatalogoScreen> {
   final _scrollController = ScrollController();
-  String? _marcaFiltro;
-  _Sort   _sort = _Sort.nombre;
 
   @override
   void initState() {
@@ -59,19 +60,8 @@ class _CatalogoScreenState extends ConsumerState<CatalogoScreen> {
     }
   }
 
-  List<Perfume> _applyFilters(List<Perfume> all) {
-    var lista = _marcaFiltro == null
-        ? all
-        : all.where((p) => p.marca == _marcaFiltro).toList();
-
-    return switch (_sort) {
-      _Sort.nombre     => ([...lista]..sort((a, b) => a.nombre.compareTo(b.nombre))),
-      _Sort.precioAsc  => ([...lista]..sort((a, b) => _minPrecio(a).compareTo(_minPrecio(b)))),
-      _Sort.precioDesc => ([...lista]..sort((a, b) => _minPrecio(b).compareTo(_minPrecio(a)))),
-      _Sort.stock      => ([...lista]..sort((a, b) =>
-            (b.stockMl ?? 0).compareTo(a.stockMl ?? 0))),
-    };
-  }
+  void _setMarcaFiltro(String? marca) =>
+      ref.read(catalogoMarcaFiltroProvider.notifier).state = marca;
 
   @override
   Widget build(BuildContext context) {
@@ -84,8 +74,10 @@ class _CatalogoScreenState extends ConsumerState<CatalogoScreen> {
       );
     }
 
-    final marcas    = ref.watch(marcasProvider).valueOrNull ?? [];
-    final filtrados = _applyFilters(state.perfumes);
+    final marcas       = ref.watch(marcasProvider).valueOrNull ?? [];
+    final filtrados    = ref.watch(catalogoFiltradoProvider);
+    final marcaFiltro  = ref.watch(catalogoMarcaFiltroProvider);
+    final orden        = ref.watch(catalogoOrdenProvider);
 
     return RefreshIndicator(
       color: AppColors.primary,
@@ -140,8 +132,9 @@ class _CatalogoScreenState extends ConsumerState<CatalogoScreen> {
                     const SizedBox(width: AppSpacing.sm),
                     // Ordenar
                     _SortBtn(
-                      current: _sort,
-                      onChanged: (s) => setState(() => _sort = s),
+                      current: orden,
+                      onChanged: (s) =>
+                          ref.read(catalogoOrdenProvider.notifier).state = s,
                     ),
                   ],
                 ),
@@ -154,10 +147,9 @@ class _CatalogoScreenState extends ConsumerState<CatalogoScreen> {
             SliverToBoxAdapter(
               child: _MarcaChipBar(
                 marcas:      marcas,
-                activa:      _marcaFiltro,
-                onSelect:    (m) => setState(
-                  () => _marcaFiltro = m == _marcaFiltro ? null : m,
-                ),
+                activa:      marcaFiltro,
+                onSelect:    (m) =>
+                    _setMarcaFiltro(m == marcaFiltro ? null : m),
               ),
             ),
 
@@ -175,22 +167,22 @@ class _CatalogoScreenState extends ConsumerState<CatalogoScreen> {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (_marcaFiltro != null) ...[
+                  if (marcaFiltro != null) ...[
                     const SizedBox(width: 6),
                     Text(
-                      '· $_marcaFiltro',
+                      '· $marcaFiltro',
                       style: AppTextStyles.bodySmall
                           .copyWith(color: AppColors.primary, fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(width: 4),
                     GestureDetector(
-                      onTap: () => setState(() => _marcaFiltro = null),
+                      onTap: () => _setMarcaFiltro(null),
                       child: const Icon(Icons.close_rounded,
                           size: 14, color: AppColors.primary),
                     ),
                   ],
                   const Spacer(),
-                  _SortChip(sort: _sort),
+                  _SortChip(sort: orden),
                 ],
               ),
             ),
@@ -211,15 +203,15 @@ class _CatalogoScreenState extends ConsumerState<CatalogoScreen> {
                               size: 56, color: AppColors.textFaint),
                           const SizedBox(height: 12),
                           Text(
-                            _marcaFiltro != null
-                                ? 'Sin perfumes de "$_marcaFiltro"'
+                            marcaFiltro != null
+                                ? 'Sin perfumes de "$marcaFiltro"'
                                 : 'No hay perfumes en el catálogo',
                             style: AppTextStyles.body
                                 .copyWith(color: AppColors.textMuted),
                           ),
                           const SizedBox(height: 12),
                           TextButton(
-                            onPressed: () => setState(() => _marcaFiltro = null),
+                            onPressed: () => _setMarcaFiltro(null),
                             child: const Text('Ver todos'),
                           ),
                         ],
@@ -295,17 +287,17 @@ class _IconBtn extends StatelessWidget {
 
 class _SortBtn extends StatelessWidget {
   const _SortBtn({required this.current, required this.onChanged});
-  final _Sort                   current;
-  final void Function(_Sort)    onChanged;
+  final CatalogoOrden                   current;
+  final void Function(CatalogoOrden)    onChanged;
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<_Sort>(
+  Widget build(BuildContext context) => PopupMenuButton<CatalogoOrden>(
         onSelected: onChanged,
         tooltip: 'Ordenar',
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
         ),
-        itemBuilder: (_) => _Sort.values
+        itemBuilder: (_) => CatalogoOrden.values
             .map((s) => PopupMenuItem(
                   value: s,
                   child: Row(
@@ -353,7 +345,7 @@ class _SortBtn extends StatelessWidget {
 
 class _SortChip extends StatelessWidget {
   const _SortChip({required this.sort});
-  final _Sort sort;
+  final CatalogoOrden sort;
 
   @override
   Widget build(BuildContext context) => Container(

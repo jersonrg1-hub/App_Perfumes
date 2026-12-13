@@ -420,6 +420,34 @@ def _top_por_tipo(df: pd.DataFrame, n: Optional[int] = None) -> tuple[List[dict]
     return decants, completos
 
 
+def _ranking_distritos(df: pd.DataFrame) -> List[dict]:
+    """Pedidos y soles por distrito normalizado (tildes/mayúsculas)."""
+    if df.empty or "Distrito" not in df.columns:
+        return []
+    dist_rows = df[
+        df["Distrito"].notna() & (df["Distrito"].astype(str).str.strip() != "")
+    ].copy()
+    if dist_rows.empty:
+        return []
+    dist_rows["distrito_norm"] = dist_rows["Distrito"].astype(str).map(_normalizar_distrito)
+    g = (
+        dist_rows.groupby("distrito_norm")
+        .agg(pedidos=("ID_Compra", "nunique"), total_soles=("Precio_Cobrado", "sum"))
+        .reset_index()
+    )
+    return sorted(
+        (
+            {
+                "nombre":      _titlecase_distrito(r.distrito_norm),
+                "pedidos":     int(r.pedidos),
+                "total_soles": float(r.total_soles),
+            }
+            for r in g.itertuples(index=False)
+        ),
+        key=lambda d: (-d["pedidos"], -d["total_soles"]),
+    )
+
+
 def _empty_historico() -> dict:
     return {
         "total_ventas":      0,
@@ -431,6 +459,8 @@ def _empty_historico() -> dict:
         "mejor_mes_clave":   None,
         "promedio_mensual":  0.0,
         "top_perfumes":      [],
+        "top_decants_total":   [],
+        "top_completos_total": [],
         "ranking_distritos": [],
         "tamanios_total":    [],
         "tipos_envio_total": [],
@@ -450,47 +480,28 @@ def _compute_historico(df: pd.DataFrame) -> dict:
 
     fechas_validas = entregadas["_fecha"].dropna()
 
+    # Listas por mes sin tope: el filtro de período del Flutter las usa como
+    # ranking completo del mes (catálogo chico, el payload crece poco).
     por_mes = []
     for clave, grupo in entregadas.dropna(subset=["_mes"]).groupby("_mes"):
         year, month = clave.split("-")
-        top_decants, top_completos = _top_por_tipo(grupo, n=10)
+        top_decants, top_completos = _top_por_tipo(grupo)
         por_mes.append({
             "clave":        clave,
             "label":        f"{_MESES_CORTOS[int(month)]} {year}",
             "num_ordenes":  int(grupo["ID_Compra"].nunique()),
             "total":        float(grupo["Precio_Cobrado"].sum()),
             "total_ml":     int(grupo["Ml_Vendido"].sum()),
-            "top_perfumes": _top_perfumes(grupo, n=10),
+            "top_perfumes": _top_perfumes(grupo),
             "top_decants":  top_decants,
             "top_completos": top_completos,
             "tamanios":     _tamanios_por_ml(grupo),
             "tipos_envio":  _tipos_envio(grupo),
+            "distritos":    _ranking_distritos(grupo),
         })
     por_mes.sort(key=lambda m: m["clave"])
 
-    ranking_distritos = []
-    if "Distrito" in entregadas.columns:
-        dist_rows = entregadas[
-            entregadas["Distrito"].notna() & (entregadas["Distrito"].astype(str).str.strip() != "")
-        ].copy()
-        if not dist_rows.empty:
-            dist_rows["distrito_norm"] = dist_rows["Distrito"].astype(str).map(_normalizar_distrito)
-            g = (
-                dist_rows.groupby("distrito_norm")
-                .agg(pedidos=("ID_Compra", "nunique"), total_soles=("Precio_Cobrado", "sum"))
-                .reset_index()
-            )
-            ranking_distritos = sorted(
-                (
-                    {
-                        "nombre":      _titlecase_distrito(r.distrito_norm),
-                        "pedidos":     int(r.pedidos),
-                        "total_soles": float(r.total_soles),
-                    }
-                    for r in g.itertuples(index=False)
-                ),
-                key=lambda d: (-d["pedidos"], -d["total_soles"]),
-            )
+    top_decants_total, top_completos_total = _top_por_tipo(entregadas)
 
     return {
         "total_ventas":      int(entregadas["ID_Compra"].nunique()),
@@ -502,7 +513,9 @@ def _compute_historico(df: pd.DataFrame) -> dict:
         "mejor_mes_clave":   max(por_mes, key=lambda m: m["total"])["clave"] if por_mes else None,
         "promedio_mensual":  (float(entregadas["Precio_Cobrado"].sum()) / len(por_mes)) if por_mes else 0.0,
         "top_perfumes":      _top_perfumes(entregadas),
-        "ranking_distritos": ranking_distritos,
+        "top_decants_total":   top_decants_total,
+        "top_completos_total": top_completos_total,
+        "ranking_distritos": _ranking_distritos(entregadas),
         "tamanios_total":    _tamanios_por_ml(entregadas),
         "tipos_envio_total": _tipos_envio(entregadas),
     }

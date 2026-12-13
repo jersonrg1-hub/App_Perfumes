@@ -49,7 +49,19 @@ dart run build_runner build --delete-conflicting-outputs # regenerar *.freezed.d
 flutter build apk --release                         # APK en build/app/outputs/flutter-apk/
 ```
 
-Compilar el APK siempre desde `master` al día con `origin` (`git status -sb` antes): una rama desactualizada produce un APK sin los últimos cambios.
+## Cómo llega cada cambio a la app (leer antes de cerrar cualquier tarea)
+
+Dos caminos independientes — al terminar un cambio, decir siempre a la usuaria cuál aplica:
+
+| Qué se cambió | Cómo llega al celular | ¿Recompilar APK? |
+|---|---|---|
+| Backend (`pythonProject/`) | Render auto-deploya al llegar a `main` del backend (~2 min). La app instalada lo usa sola. | **No** |
+| Flutter (`perfuteca_flutter/`) | Solo recompilando e instalando: desde `perfuteca_flutter/`, `.\build_apk.ps1` y luego `adb install -r build\app\outputs\flutter-apk\app-arm64-v8a-release.apk` | **Sí** |
+| Solo docs / puntero de `pythonProject` | No llega a ningún lado | No |
+
+- El APK se compila con los archivos que hay en disco: **la rama activa de la raíz decide qué entra**. Compilar desde `master` al día con `origin` (`git status -sb` antes). Un cambio de Flutter en un PR sin merge no entra si se compila desde `master`; para incluirlo, hacer merge del PR primero (o compilar desde su rama, pero luego `master` queda atrás).
+- Merge de PRs de backend no requiere merge de PRs de Flutter ni viceversa.
+- `perfuteca_flutter/build_apk.ps1` contiene la API key: está en `.gitignore`, nunca commitearlo (el repo en GitHub es público).
 
 ## Repositorio git
 

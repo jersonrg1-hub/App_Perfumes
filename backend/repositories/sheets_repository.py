@@ -389,6 +389,21 @@ class SheetsRepository:
             self._get_worksheet(WORKSHEET_COTIZACIONES).update(celda, [[nuevo_estado]])
         self._ejecutar_con_reintento(_write, "update_quote_status")
 
+    def update_quotes_status_batch(self, filas_sheet: list[int], nuevo_estado: str) -> None:
+        """Mismo Estado en varias filas de Cotizaciones con 1 sola llamada
+        (batch_update). Idempotente: reescribir el mismo valor es seguro."""
+        if not filas_sheet:
+            return
+        peticiones = [
+            {"range": gspread.utils.rowcol_to_a1(int(f), COL_ESTADO_COT),
+             "values": [[nuevo_estado]]}
+            for f in filas_sheet
+        ]
+        self._ejecutar_con_reintento(
+            lambda: self._get_worksheet(WORKSHEET_COTIZACIONES).batch_update(peticiones),
+            "update_quotes_status_batch",
+        )
+
     def save_quote(
         self, celular: str, items: list[dict], total: float, alias: str | None = None,
     ) -> str:

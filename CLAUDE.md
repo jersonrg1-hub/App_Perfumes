@@ -80,7 +80,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 
 - `Estado` ventas: `"Pendiente"` | `"Entregado"` | `"Anulado"` (anulados se filtran al cargar)
 - `Agradecido` ventas: `""` (histórico) | `"Pendiente"` (al marcar Entregado) | `"Enviado"` | `"Omitido"` — no afecta Estado ni stats
-- `Estado` cotizaciones: `"Enviado"` | `"Confirmado"` | `"Anulado"` | `"Aceptada"`
+- `Estado` cotizaciones: `"Enviado"` | `"Confirmado"` | `"Anulado"` | `"Aceptada"` | `"Vencida"` (automático: Enviado/Confirmado con más de `DIAS_VENCIMIENTO_COT`=14 días, misma ventana que muestra Flutter; no se puede convertir en venta)
 - IDs compra: `V001`, `V002`...  — IDs cotización: `C001`, `C002`...
 
 ## Endpoints completos
@@ -115,7 +115,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 
 - Catálogo + completos: TTL 30 min — catálogo se invalida al registrar/anular venta; `PUT /{id}/stock` **parchea** `Stock_ml` en memoria (`parchear_cache_catalogo_stock`)
 - Ventas: TTL 5 min — POST invalida; PUT estado/agradecimiento/datos **parchea** el df en memoria (`parchear_cache_ventas`) en vez de releer la hoja
-- Cotizaciones: TTL 5 min — invalida al POST/PUT; PUT ubica fila + Estado actual con `repo.find_quote()` (1 `batch_get` de columnas ID y Estado, fresco); la conversión a venta sí usa `fetch_quotes()` fresco porque necesita Estado
+- Cotizaciones: TTL 5 min — invalida al POST/PUT; la primera recarga de cada día (Lima) vence las cotizaciones viejas con `update_quotes_status_batch` (1 `batch_update`, best-effort: si falla, reintenta en la próxima recarga); PUT ubica fila + Estado actual con `repo.find_quote()` (1 `batch_get` de columnas ID y Estado, fresco); la conversión a venta sí usa `fetch_quotes()` fresco porque necesita Estado
 - Getters/invalidadores comparten `_leer_o_cargar` / `_vaciar` (un lock por caché).
 - `get_image_url` memoizado (`lru_cache`); `construir_image_index` limpia esa caché.
 - Stats (`cache_resumen`, `cache_clientes`, `cache_historico`): `CacheDerivado`, TTL 5 min, se invalidan juntos con `invalidar_derivados_ventas()` en cada cambio de ventas que afecte métricas. Calculan fuera del lock con contador de generación: un resultado calculado antes de una invalidación no se guarda.

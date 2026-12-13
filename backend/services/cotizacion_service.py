@@ -4,8 +4,13 @@ backend/services/cotizacion_service.py — Lógica pura de descuento y total par
 Funciones puras sin I/O.
 """
 import math
+from datetime import date, timedelta
 
-from backend.core.config import DESCUENTO_COTIZACION_PCT, fmt_precio
+import pandas as pd
+
+from backend.core.config import (
+    DESCUENTO_COTIZACION_PCT, DIAS_VENCIMIENTO_COT, ESTADOS_COT_PENDIENTES, fmt_precio,
+)
 
 
 def precio_con_descuento(precio: float) -> float:
@@ -56,3 +61,18 @@ def construir_items_txt(items: list[dict]) -> str:
         f"{i.get('marca', '')} {i['perfume']} {i['ml']}ml S/{fmt_precio(i['precio'])} [#{i['id_perfume']}]".strip()
         for i in items
     )
+
+
+def filas_a_vencer(df: pd.DataFrame, hoy: date, dias: int = DIAS_VENCIMIENTO_COT) -> list[int]:
+    """
+    fila_sheet de las cotizaciones aún sin respuesta (Enviado/Confirmado) con
+    Fecha anterior a hoy - dias. Una de exactamente `dias` días no vence: la
+    app todavía la muestra. Fechas que no se pudieron leer no vencen.
+    """
+    if df.empty or not {"Fecha", "Estado", "fila_sheet"} <= set(df.columns):
+        return []
+    limite = pd.Timestamp(hoy - timedelta(days=dias))
+    fechas = pd.to_datetime(df["Fecha"], errors="coerce")
+    estados = df["Estado"].astype(str).str.strip().str.lower()
+    mask = estados.isin(ESTADOS_COT_PENDIENTES) & (fechas < limite)
+    return [int(f) for f in df.loc[mask, "fila_sheet"]]

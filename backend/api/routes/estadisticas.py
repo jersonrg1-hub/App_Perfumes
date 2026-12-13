@@ -32,19 +32,37 @@ def _ventas_validas(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["Estado"].isin(ESTADOS_VALIDOS)]
 
 
+def _ordenes(df: pd.DataFrame) -> int:
+    """Ventas = ID_Compra distintos (una venta de 3 decants ocupa 3 filas)."""
+    return int(df["ID_Compra"].nunique()) if "ID_Compra" in df.columns else 0
+
+
+def _soles(df: pd.DataFrame) -> float:
+    return float(df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in df.columns else 0.0
+
+
+def _ml(df: pd.DataFrame) -> int:
+    return int(df["Ml_Vendido"].sum()) if "Ml_Vendido" in df.columns else 0
+
+
+def _totales(df: pd.DataFrame, *, con_ml: bool = True) -> dict:
+    t = {"ventas": _ordenes(df), "total": _soles(df)}
+    if con_ml:
+        t["ml"] = _ml(df)
+    return t
+
+
 def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
     if df.empty:
         return _empty_resumen(pendientes_count)
-
-    df = df.copy()
-    df["_fecha"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.date
 
     entregadas = _ventas_validas(df)
 
     hoy: date = hoy_peru()  # retorna date, sin .date()
 
-    # Convertir _fecha a Timestamps una vez para comparaciones vectorizadas
-    _fechas_ts = pd.to_datetime(entregadas["_fecha"], errors="coerce")
+    # Fecha normalizada a medianoche (sin hora), parseada una sola vez —
+    # antes se convertía a date y de vuelta a Timestamp, copiando el df entero.
+    _fechas_ts = pd.to_datetime(entregadas["Fecha"], errors="coerce").dt.normalize()
     _valid = _fechas_ts.notna()
     _fechas_date = pd.Series(_fechas_ts.dt.date, index=_fechas_ts.index)
 
@@ -71,9 +89,9 @@ def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
         dia_df = entregadas[_valid & (_fechas_date == dia)]
         semanal.append({
             "fecha": dia.isoformat(),
-            "ordenes": int(dia_df["ID_Compra"].nunique()) if "ID_Compra" in dia_df.columns else 0,
-            "total": float(dia_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in dia_df.columns else 0.0,
-            "ml": int(dia_df["Ml_Vendido"].sum()) if "Ml_Vendido" in dia_df.columns else 0,
+            "ordenes": _ordenes(dia_df),
+            "total": _soles(dia_df),
+            "ml": _ml(dia_df),
         })
 
     # Semana anterior para variación
@@ -108,28 +126,14 @@ def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
             for r in cli_group.itertuples(index=False)
         ]
 
-    sem_total_ant = float(sem_ant_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in sem_ant_df.columns else 0.0
+    sem_total_ant = _soles(sem_ant_df)
     sem_total_act = sum(d["total"] for d in semanal)
 
     return {
-        "hoy": {
-            "ventas": int(hoy_df["ID_Compra"].nunique()) if "ID_Compra" in hoy_df.columns else 0,
-            "total": float(hoy_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in hoy_df.columns else 0.0,
-            "ml": int(hoy_df["Ml_Vendido"].sum()) if "Ml_Vendido" in hoy_df.columns else 0,
-        },
-        "mes": {
-            "ventas": int(mes_df["ID_Compra"].nunique()) if "ID_Compra" in mes_df.columns else 0,
-            "total": float(mes_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in mes_df.columns else 0.0,
-            "ml": int(mes_df["Ml_Vendido"].sum()) if "Ml_Vendido" in mes_df.columns else 0,
-        },
-        "mes_pasado": {
-            "ventas": int(mes_prev_df["ID_Compra"].nunique()) if "ID_Compra" in mes_prev_df.columns else 0,
-            "total": float(mes_prev_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in mes_prev_df.columns else 0.0,
-        },
-        "mes_pasado_a_fecha": {
-            "ventas": int(mes_prev_a_fecha_df["ID_Compra"].nunique()) if "ID_Compra" in mes_prev_a_fecha_df.columns else 0,
-            "total": float(mes_prev_a_fecha_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in mes_prev_a_fecha_df.columns else 0.0,
-        },
+        "hoy": _totales(hoy_df),
+        "mes": _totales(mes_df),
+        "mes_pasado": _totales(mes_prev_df, con_ml=False),
+        "mes_pasado_a_fecha": _totales(mes_prev_a_fecha_df, con_ml=False),
         "pendientes": pendientes_count,
         "semanal": semanal,
         "semana_anterior_total": sem_total_ant,

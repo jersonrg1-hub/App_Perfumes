@@ -87,7 +87,7 @@ def test_put_cotizacion_404_si_no_existe():
     from backend.api.models import EstadoCotizacionUpdate
 
     repo = MagicMock()
-    repo.find_quote_row.return_value = None
+    repo.find_quote.return_value = None
     with pytest.raises(HTTPException) as exc:
         cot_route.actualizar_estado_cotizacion(
             "C404", EstadoCotizacionUpdate(nuevo_estado="Anulado"), repo

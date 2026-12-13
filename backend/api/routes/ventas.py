@@ -44,12 +44,16 @@ from backend.api.models import (
     VentaResponse,
     EstadoVentaUpdate,
     AgradecimientoUpdate,
+    EdicionVentaUpdate,
     ClientePrevioResponse,
     Paginated,
 )
 from backend.repositories.sheets_repository import SheetsRepository, StockUpdateError
 from backend.services.costos_service import MERMA_PCT
-from backend.core.config import COL_AGRADECIDO_NUM, COL_ESTADO_NUM, COL_ESTADO_COT, es_decant
+from backend.core.config import (
+    COL_AGRADECIDO_NUM, COL_COMPRADOR_NUM, COL_DIRECCION_NUM, COL_ESTADO_NUM,
+    COL_ESTADO_COT, es_decant,
+)
 
 router = APIRouter(dependencies=[Depends(verify_api_key)])
 logger = logging.getLogger("perfuteca.api")
@@ -78,6 +82,34 @@ def _registrar_venta_o_advertir(repo: SheetsRepository, cesta: list, cliente: di
             "No se pudo confirmar el registro de la venta. "
             "Revisa Pendientes antes de volver a intentarlo.", e,
         )
+
+
+def _filas_de_la_venta(repo: SheetsRepository, id_venta: str, filas_sheet: list[int]) -> list[dict]:
+    """
+    Lee (fresco, 1 batch_get) las filas indicadas y verifica que todas sean
+    de id_venta. fila_sheet viene del caché/Flutter: si alguien borró o movió
+    filas a mano en Sheets, apunta a otra venta (o a una fila vacía) y
+    escribir ahí cambiaría la venta equivocada. 409 si alguna no corresponde.
+    """
+    try:
+        filas_dict = repo.get_sale_rows_batch(filas_sheet)
+    except Exception as e:
+        logger.error("[verificar filas %s] %s: %s", id_venta, type(e).__name__, e)
+        raise HTTPException(
+            status_code=503, detail="No se pudo leer la venta. Intenta nuevamente.",
+        )
+    filas_actuales = [filas_dict[f] for f in filas_sheet]
+    ajenas = [
+        fila for fila, f in zip(filas_sheet, filas_actuales)
+        if str(f.get("ID_Compra", "")).strip() != id_venta
+    ]
+    if ajenas:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Las filas {ajenas} ya no corresponden a la venta "
+            f"{id_venta} (¿se editó la hoja?). Recarga e intenta de nuevo.",
+        )
+    return filas_actuales
 
 
 def _invalidar_caches_venta(*, catalogo: bool, cotizaciones: bool) -> None:
@@ -218,7 +250,12 @@ def ventas_por_cliente(
         distrito=str(ultimo.get("Distrito", "") or ""),
         tipo_envio=str(ultimo.get("Tipo_Envio", "") or ""),
         metodo_pago=str(ultimo.get("Metodo_Pago", "") or ""),
-        total_compras=len(historial),
+        # Pedidos (ID_Compra distintos), no filas: una venta de 3 decants
+        # ocupa 3 filas pero es una sola compra.
+        total_compras=(
+            int(historial["ID_Compra"].nunique())
+            if "ID_Compra" in historial.columns else len(historial)
+        ),
         alias=str(ultimo.get("alias", "") or "") or None,
     )
 
@@ -289,8 +326,8 @@ def registrar_venta(body: VentaRequest, repo: SheetsRepository = Depends(get_rep
                     return None
                 except Exception as e:
                     logger.error(
-                        f"[registrar_venta/conversion] no se pudo marcar "
-                        f"{body.id_cotizacion} como Aceptada: {e}"
+                        "[registrar_venta/conversion] no se pudo marcar %s como Aceptada: %s",
+                        body.id_cotizacion, e,
                     )
                     return (
                         f"{warning_base} Además, no se pudo marcar la cotización "
@@ -328,6 +365,11 @@ def actualizar_estado_venta(
     Al anular: actualiza Estado primero (operación primaria), luego repone stock
     (best-effort — si falla, Estado queda correcto y stock se puede corregir manualmente).
     Lock serializa anulaciones concurrentes para evitar doble-restock.
+    Si la reposición de stock falla, la respuesta trae 'warning' para que la
+    app avise que hay que corregir el stock a mano.
+
+    Siempre verifica (lectura fresca) que filas_sheet sigan siendo de
+    id_venta antes de escribir — 409 si no.
     """
     if body.nuevo_estado not in _ESTADOS_VALIDOS:
         raise HTTPException(
@@ -339,22 +381,7 @@ def actualizar_estado_venta(
 
     if body.nuevo_estado == "Anulado":
         with _anulacion_lock:
-            filas_dict = repo.get_sale_rows_batch(body.filas_sheet)
-            filas_actuales = [filas_dict[f] for f in body.filas_sheet]
-            # fila_sheet viene del caché/Flutter: si alguien borró o movió
-            # filas a mano en Sheets, apunta a otra venta (o a una fila
-            # vacía). Anular eso marcaría la venta equivocada y repondría
-            # stock de otro perfume — se verifica con la lectura que ya hay.
-            ajenas = [
-                fila for fila, f in zip(body.filas_sheet, filas_actuales)
-                if str(f.get("ID_Compra", "")).strip() != id_venta
-            ]
-            if ajenas:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Las filas {ajenas} ya no corresponden a la venta "
-                    f"{id_venta} (¿se editó la hoja?). Recarga e intenta de nuevo.",
-                )
+            filas_actuales = _filas_de_la_venta(repo, id_venta, body.filas_sheet)
             if any(f.get("Estado") == "Anulado" for f in filas_actuales):
                 raise HTTPException(status_code=409, detail="La venta ya está anulada")
 
@@ -376,6 +403,7 @@ def actualizar_estado_venta(
                 if f.get("ID_Perfume") and f.get("Ml_Vendido") and es_decant(f["Ml_Vendido"])
             ]
     else:
+        _filas_de_la_venta(repo, id_venta, body.filas_sheet)
         cambios: dict[int, str] = {COL_ESTADO_NUM: body.nuevo_estado}
         if body.nuevo_estado == "Entregado":
             # Entra a la cola de "Agradecer" en la misma escritura batch —
@@ -397,6 +425,7 @@ def actualizar_estado_venta(
         })
         invalidar_derivados_ventas()
 
+    warning = None
     if filas_para_restock:
         try:
             items_anulados = [
@@ -411,9 +440,13 @@ def actualizar_estado_venta(
                 repo.restore_stock_batch(items_anulados, MERMA_PCT, df_catalogo=df_cat)
             invalidar_cache_catalogo()
         except Exception as e:
-            logger.error(f"[anular_venta/restock] {type(e).__name__}: {e}")
+            logger.error("[anular_venta/restock] %s: %s", type(e).__name__, e)
+            warning = (
+                "Venta anulada, pero no se pudo reponer el stock. "
+                "Corrígelo a mano en Stock."
+            )
 
-    return {"id_venta": id_venta, "estado": body.nuevo_estado}
+    return {"id_venta": id_venta, "estado": body.nuevo_estado, "warning": warning}
 
 
 @router.put(
@@ -435,6 +468,7 @@ def actualizar_agradecimiento(
             status_code=422,
             detail=f"Valor invalido. Validos: {sorted(_AGRADECIMIENTO_VALIDOS)}",
         )
+    _filas_de_la_venta(repo, id_venta, body.filas_sheet)
     try:
         repo.update_sales_multi_batch([
             (fila, {COL_AGRADECIDO_NUM: body.valor}) for fila in body.filas_sheet
@@ -444,3 +478,45 @@ def actualizar_agradecimiento(
 
     parchear_cache_ventas(body.filas_sheet, {"Agradecido": body.valor})
     return {"id_venta": id_venta, "agradecido": body.valor}
+
+
+@router.put(
+    "/{id_venta}/datos",
+    summary="Corregir nombre del comprador y/o dirección de una venta",
+)
+def editar_datos_venta(
+    id_venta: str,
+    body: EdicionVentaUpdate,
+    repo: SheetsRepository = Depends(get_repo),
+):
+    """
+    Corrige Comprador y/o Direccion en todas las filas de la orden, en 1
+    escritura batch. Nada más es editable (ni precios, ni ítems, ni estado).
+    Verifica antes que filas_sheet sigan siendo de id_venta (409 si no).
+    Parchea el caché de ventas e invalida stats (clientes muestra nombre y
+    dirección).
+    """
+    cambios_sheet: dict[int, str] = {}
+    cambios_cache: dict[str, str] = {}
+    if body.comprador is not None:
+        cambios_sheet[COL_COMPRADOR_NUM] = body.comprador
+        cambios_cache["Comprador"] = body.comprador
+    if body.direccion is not None:
+        cambios_sheet[COL_DIRECCION_NUM] = body.direccion
+        cambios_cache["Direccion"] = body.direccion
+
+    _filas_de_la_venta(repo, id_venta, body.filas_sheet)
+    try:
+        repo.update_sales_multi_batch([
+            (fila, dict(cambios_sheet)) for fila in body.filas_sheet
+        ])
+    except Exception as e:
+        raise error_interno("No se pudieron guardar los cambios de la venta.", e)
+
+    parchear_cache_ventas(body.filas_sheet, cambios_cache)
+    invalidar_derivados_ventas()
+    return {
+        "id_venta": id_venta,
+        "comprador": body.comprador,
+        "direccion": body.direccion,
+    }

@@ -1,5 +1,5 @@
 """
-backend/api/main.py — Aplicación FastAPI preparada para Flutter.
+backend/api/main.py — Aplicación FastAPI (único cliente: app Flutter).
 
 Capas de la request:
   Middleware (logging + timing)
@@ -7,10 +7,10 @@ Capas de la request:
       → Service      (lógica de negocio, pura Python)
         → Repository (Google Sheets)
 
-Nuevos endpoints para Flutter:
-  GET /api/v1/config   — opciones de la app (dropdowns Flutter sin hardcodear)
-  GET /health          — estado con timestamp (para diagnosticar cold starts)
-  /imagenes/*          — imágenes servidas como archivos estáticos
+Endpoints de sistema definidos aquí:
+  GET /api/v1/config   — opciones de la app (ml, métodos de pago, envíos, umbrales de stock)
+  GET /health          — estado con versión y timestamp (diagnóstico de cold starts)
+  /imagenes/*          — fotos de perfumes como archivos estáticos
 
 Ejecución local:
   uvicorn backend.api.main:app --reload
@@ -42,7 +42,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("perfuteca.api")
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────

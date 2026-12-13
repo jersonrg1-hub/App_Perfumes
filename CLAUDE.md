@@ -101,10 +101,11 @@ TZ_PERU = ZoneInfo("America/Lima")
 | POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |
 | PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente |
 | PUT | `/api/v1/ventas/{id}/agradecimiento` | X-API-Key | Agradecido = Enviado/Omitido/Pendiente |
+| PUT | `/api/v1/ventas/{id}/datos` | X-API-Key | Corregir solo `comprador` y/o `direccion` (Title Case) en todas las filas de la orden |
 | GET | `/api/v1/cotizaciones/` | X-API-Key | Lista cotizaciones paginada |
 | GET | `/api/v1/cotizaciones/cliente/{celular}` | X-API-Key | Cotizaciones de un cliente |
 | POST | `/api/v1/cotizaciones/` | X-API-Key | Guardar cotización (invalida cache cotizaciones) |
-| PUT | `/api/v1/cotizaciones/{id}` | X-API-Key | Cambiar estado cotización |
+| PUT | `/api/v1/cotizaciones/{id}` | X-API-Key | Cambiar estado cotización (Aceptada/Anulado son finales: 409 salvo mismo estado) |
 | GET | `/api/v1/estadisticas/resumen` | X-API-Key | Métricas pre-agregadas (hoy, mes, semana, top perfumes) |
 | GET | `/api/v1/estadisticas/clientes` | X-API-Key | Clientes agrupados con métricas, paginado |
 | GET | `/api/v1/estadisticas/historico` | X-API-Key | Histórico completo por mes (top, tamaños, envíos, distritos) |
@@ -113,18 +114,21 @@ TZ_PERU = ZoneInfo("America/Lima")
 ## Cache (todo en `dependencies.py`)
 
 - Catálogo + completos: TTL 30 min — catálogo se invalida al registrar/anular venta; `PUT /{id}/stock` **parchea** `Stock_ml` en memoria (`parchear_cache_catalogo_stock`)
-- Ventas: TTL 5 min — POST invalida; PUT estado/agradecimiento **parchea** el df en memoria (`parchear_cache_ventas`) en vez de releer la hoja
-- Cotizaciones: TTL 5 min — invalida al POST/PUT; PUT ubica la fila con `repo.find_quote_row()` (solo columna de IDs, fresca); la conversión a venta sí usa `fetch_quotes()` fresco porque necesita Estado
+- Ventas: TTL 5 min — POST invalida; PUT estado/agradecimiento/datos **parchea** el df en memoria (`parchear_cache_ventas`) en vez de releer la hoja
+- Cotizaciones: TTL 5 min — invalida al POST/PUT; PUT ubica fila + Estado actual con `repo.find_quote()` (1 `batch_get` de columnas ID y Estado, fresco); la conversión a venta sí usa `fetch_quotes()` fresco porque necesita Estado
 - Getters/invalidadores comparten `_leer_o_cargar` / `_vaciar` (un lock por caché).
 - `get_image_url` memoizado (`lru_cache`); `construir_image_index` limpia esa caché.
 - Stats (`cache_resumen`, `cache_clientes`, `cache_historico`): `CacheDerivado`, TTL 5 min, se invalidan juntos con `invalidar_derivados_ventas()` en cada cambio de ventas que afecte métricas. Calculan fuera del lock con contador de generación: un resultado calculado antes de una invalidación no se guarda.
 - Venta válida para métricas: `Estado` en `("Entregado", "Pendiente")` (`ESTADOS_VALIDOS` en `estadisticas.py`).
+- Campos `ml` / `total_ml` de resumen e histórico cuentan **solo decants** (`_ml`); soles y pedidos sí incluyen completos. `total_ml` de cada perfume en los tops no cambia.
 
 ## Escrituras a Sheets
 
 - Appends (venta, cotización) van por `_append_rows_verificado`: ante error ambiguo relee la columna de IDs y solo reintenta si el ID no quedó escrito. Nunca reintentar un append a ciegas.
 - Stock: toda escritura de `Stock_ml` bajo `stock_lock`, con `fetch_catalog(enrich=False)` fresco (no el caché).
-- Anular verifica que cada `fila_sheet` tenga el `ID_Compra` de la venta (409 si no).
+- Todo PUT de ventas (estado, agradecimiento, datos) verifica con `_filas_de_la_venta` (1 `batch_get` fresco) que cada `fila_sheet` tenga el `ID_Compra` de la venta: 409 si no, 503 si no se puede leer.
+- `save_quote` calcula ID + append bajo `SheetsRepository._quote_lock` (las ventas ya van bajo `stock_lock`).
+- Anular: si falla la reposición de stock, la respuesta trae `warning` (la anulación sí quedó).
 - Errores 500/503 al cliente sin `str(e)` (`error_interno`, `cargar_o_503`); el detalle va al log. No cambiar los textos de los 409: Flutter busca "aceptada" en el de conversión de cotizaciones.
 
 ## Stack

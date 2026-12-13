@@ -218,11 +218,18 @@ class _TimelineMeses extends StatefulWidget {
   State<_TimelineMeses> createState() => _TimelineMesesState();
 }
 
-class _TimelineMesesState extends State<_TimelineMeses> {
+// KeepAlive (aquí y en Comparar/Detalle): el ListView padre destruye hijos
+// fuera de pantalla y se perdería la selección al volver a scrollear.
+class _TimelineMesesState extends State<_TimelineMeses>
+    with AutomaticKeepAliveClientMixin {
   final _expanded = <String>{};
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final maxTotal = widget.meses.fold(0.0, (m, e) => e.total > m ? e.total : m);
     final hoy       = nowPeru();
     final mesActual = claveMes(hoy);
@@ -346,9 +353,8 @@ class _TimelineMesesState extends State<_TimelineMeses> {
                           const _EnCursoBadge()
                         else if (pct != null)
                           _VariacionBadge(pct: pct),
-                        const Spacer(),
-                        Flexible(
-                          flex: 6,
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
                           child: Text(
                             '${m.numOrdenes} venta${m.numOrdenes != 1 ? 's' : ''}'
                             '  ·  ${m.totalMl} ml'
@@ -426,24 +432,33 @@ class _VariacionBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sube  = pct >= 0;
-    final color = sube ? AppColors.stockOk : AppColors.error;
+    // Se decide con el valor redondeado que se muestra: -0.3% no debe salir
+    // como "▼ 0%" en rojo.
+    final redondeado = pct.round();
+    final sube  = redondeado > 0;
+    final plano = redondeado == 0;
+    final color = plano
+        ? AppColors.textMuted
+        : sube ? AppColors.stockOk : AppColors.error;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: sube ? AppColors.successSurface : AppColors.errorSurface,
+        color: plano
+            ? AppColors.primaryPale
+            : sube ? AppColors.successSurface : AppColors.errorSurface,
         borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            sube ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
-            size: 14,
-            color: color,
-          ),
+          if (!plano)
+            Icon(
+              sube ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+              size: 14,
+              color: color,
+            ),
           Text(
-            '${pct.abs().toStringAsFixed(0)}%',
+            '${redondeado.abs()}%',
             style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color),
           ),
         ],
@@ -855,7 +870,11 @@ class _DetallePeriodoSection extends ConsumerStatefulWidget {
 }
 
 class _DetallePeriodoSectionState
-    extends ConsumerState<_DetallePeriodoSection> {
+    extends ConsumerState<_DetallePeriodoSection>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   // 'todo' | 'mes' | 'YYYY-MM'
   String _filtro = 'todo';
   // Al cambiar de chip la family arranca en loading un instante: se sigue
@@ -878,6 +897,7 @@ class _DetallePeriodoSectionState
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final mesActual = claveMes(nowPeru());
     final periodo   = _filtro == 'mes' ? mesActual : _filtro;
     final meses = (ref.watch(mesesDisponiblesProvider).valueOrNull ?? const <String>[])
@@ -1416,12 +1436,17 @@ class _ComparaMesesSection extends ConsumerStatefulWidget {
       _ComparaMesesSectionState();
 }
 
-class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection> {
+class _ComparaMesesSectionState extends ConsumerState<_ComparaMesesSection>
+    with AutomaticKeepAliveClientMixin {
   String? _mes1;
   String? _mes2;
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final meses    = ref.watch(mesesDisponiblesProvider).valueOrNull ?? [];
     final statsMap = ref.watch(mesStatsMapProvider).valueOrNull ?? {};
 

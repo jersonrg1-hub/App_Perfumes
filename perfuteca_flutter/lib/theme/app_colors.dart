@@ -62,6 +62,10 @@ abstract class AppColors {
   static const trophyBg    = Color(0xFFFFF9E6);
   static const trophyBarBg = Color(0xFFF5DFA0);
 
+  // Medallas top 3 clientes por gasto (oro = trophy).
+  static const medalSilver = Color(0xFF9EA3A8);
+  static const medalBronze = Color(0xFFB0753E);
+
   // Paleta de avatares con iniciales — variedad cromática deliberada, ajena
   // a la paleta terracota, para diferenciar clientes visualmente.
   static const avatarPalette = [

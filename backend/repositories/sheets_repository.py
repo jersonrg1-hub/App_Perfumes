@@ -1,17 +1,8 @@
 """
-backend/repositories/sheets_repository.py — Acceso a Google Sheets sin Streamlit.
+backend/repositories/sheets_repository.py — Acceso a Google Sheets.
 
-Decisión de arquitectura: toda la lógica de red (gspread) vive en esta clase.
-No hay @st.cache_resource ni @st.cache_data aquí — esas son decisiones del
-consumidor (Streamlit en frontend/streamlit/cache_adapters.py, FastAPI con
-su propio cache, tests con mocks).
-
-Uso desde Streamlit:  frontend/streamlit/cache_adapters.py
-Uso desde FastAPI:    instanciar SheetsRepository con credenciales de os.environ
-Uso desde tests:      instanciar con credenciales de fixture o mock
-
-Logging: usa el módulo estándar 'logging' en lugar de st.session_state,
-para que funcione igual en Streamlit, FastAPI y tests.
+Toda la lógica de red (gspread) vive en esta clase. El caching es decisión
+del consumidor (FastAPI en backend/api/dependencies.py; tests con mocks).
 """
 import re
 import logging
@@ -29,7 +20,7 @@ from backend.core.config import (
     SCOPES, SHEET_NAME,
     WORKSHEET_CATALOGO, WORKSHEET_VENTAS, WORKSHEET_COTIZACIONES,
     WORKSHEET_PRECIOS_COMPLETOS,
-    hoy_peru, fmt_precio, ML_BASE_DISPENSACION, es_decant, COLUMNAS_VENTAS,
+    hoy_peru, ML_BASE_DISPENSACION, es_decant, COLUMNAS_VENTAS,
 )
 from backend.services.cotizacion_service import construir_items_txt
 logger = logging.getLogger(__name__)
@@ -51,8 +42,8 @@ class SheetsRepository:
     """
     Encapsula todo el acceso a datos de Google Sheets.
 
-    Sin dependencias de Streamlit — puede usarse desde cualquier contexto
-    (FastAPI, scripts, tests). El caching es responsabilidad del consumidor.
+    Usable desde cualquier contexto (FastAPI, scripts, tests). El caching es
+    responsabilidad del consumidor.
 
     Ejemplo de uso en FastAPI:
         import os, json
@@ -375,18 +366,6 @@ class SheetsRepository:
 
     def append_sale_rows(self, rows: list[list]) -> None:
         self._append_rows_verificado(WORKSHEET_VENTAS, rows, "append_sale_rows")
-
-    def mark_sales_delivered_batch(self, filas: list[int], col_estado: int) -> None:
-        peticiones = [
-            {
-                "range": gspread.utils.rowcol_to_a1(fila, col_estado),
-                "values": [["Entregado"]],
-            }
-            for fila in filas
-        ]
-        def _write():
-            self._get_worksheet(WORKSHEET_VENTAS).batch_update(peticiones)
-        self._ejecutar_con_reintento(_write, "mark_sales_delivered_batch")
 
     def update_quote_status(
         self, nuevo_estado: str, fila_sheet: int, col_estado: int

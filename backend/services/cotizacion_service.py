@@ -1,7 +1,7 @@
 """
 backend/services/cotizacion_service.py — Lógica pura de descuento y total para cotizaciones.
 
-Sin imports de Streamlit ni de Google Sheets. Funciones puras.
+Funciones puras sin I/O.
 """
 import math
 

@@ -151,7 +151,7 @@ def buscar_perfumes(
     repo: SheetsRepository = Depends(get_repo),
 ):
     """
-    Misma lógica que Streamlit — reutiliza filtrar_catalogo() de services/.
+    Reutiliza filtrar_catalogo() de services/.
     Catálogo desde cache, búsqueda rápida sobre columnas pre-computadas.
 
     Para Flutter: llamar al escribir en el buscador (debounce 300 ms).

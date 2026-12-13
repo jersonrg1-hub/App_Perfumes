@@ -5,7 +5,7 @@ Capas de la request:
   Middleware (logging + timing)
     → Route Handler  (HTTP, validación)
       → Service      (lógica de negocio, pura Python)
-        → Repository (Google Sheets, sin Streamlit)
+        → Repository (Google Sheets)
 
 Nuevos endpoints para Flutter:
   GET /api/v1/config   — opciones de la app (dropdowns Flutter sin hardcodear)

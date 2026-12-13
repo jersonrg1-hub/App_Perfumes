@@ -1,13 +1,8 @@
 """
 backend/core/config.py — Constantes y configuración global de la aplicación.
 
-Este módulo NO tiene dependencias de Streamlit y puede ser usado directamente
-por FastAPI. Contiene solo valores de configuración y funciones helpers puras.
-
-Fuente de verdad: todo lo que estaba en el config.py raíz ahora vive aquí.
-El config.py raíz es un shim de compatibilidad que re-exporta desde aquí.
+Solo valores de configuración y helpers puros, sin I/O.
 """
-import pandas as pd
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -59,8 +54,6 @@ DESCUENTO_COTIZACION_PCT: float = 0.10  # 10% descuento por item en cotizaciones
 
 # ── Columnas de hojas de cálculo ──────────────────────────────────────────────
 
-COLUMNAS_REQUERIDAS: list[str] = ["Marca", "Nombre"] + list(PRECIOS_COLUMNAS.values())
-
 COLUMNAS_VENTAS: list[str] = [
     "ID_Compra", "Fecha", "Comprador", "Celular",
     "ID_Perfume", "Ml_Vendido", "Precio_Cobrado",
@@ -101,16 +94,6 @@ def hoy_peru():
 
 
 # ── Formatters puros ──────────────────────────────────────────────────────────
-
-def fmt_fecha(fecha) -> str:
-    """Formatea una fecha como 'DD/MM/YYYY'. Acepta str, Timestamp o date."""
-    try:
-        if isinstance(fecha, str):
-            fecha = pd.to_datetime(fecha, errors="coerce")
-        return fecha.strftime("%d/%m/%Y")
-    except Exception:
-        return str(fecha)
-
 
 def fmt_precio(valor) -> str:
     """Formatea un valor numérico como precio con 2 decimales."""

@@ -1,42 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:perfuteca/features/cotizaciones/widgets/cotizacion_convertir_card.dart';
-import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart'
-    show nowPeru;
+import 'package:perfuteca/features/estadisticas/providers/cotizaciones_14d_provider.dart';
 import 'package:perfuteca/features/estadisticas/widgets/estadisticas_shared.dart';
 import 'package:perfuteca/models/cotizacion.dart';
-import 'package:perfuteca/repositories/cotizaciones_repository.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
 import 'package:perfuteca/theme/app_text_styles.dart';
 import 'package:perfuteca/widgets/common/app_error_widget.dart';
 import 'package:shimmer/shimmer.dart';
-
-// ── Provider: cotizaciones últimos 14 días, sin las de hoy ────────────────────
-// Las de hoy ya se ven en Ventas > Cotizaciones de Hoy — este tab muestra el
-// resto del historial reciente para no duplicar la misma cotización en dos
-// pantallas a la vez.
-
-final cotizaciones14dProvider =
-    FutureProvider<List<CotizacionResponse>>((ref) async {
-  final ahora      = nowPeru();
-  final hoy        = DateTime(ahora.year, ahora.month, ahora.day);
-  final limite     = hoy.subtract(const Duration(days: 14));
-  final fechaDesde = DateFormat('yyyy-MM-dd').format(limite);
-  final page       = await ref.read(cotizacionesRepositoryProvider)
-      .getCotizaciones(limit: 200, fechaDesde: fechaDesde, bypassCache: true);
-  return page.items.where((c) {
-    if (c.fecha == null) return false;
-    try {
-      final fecha = DateTime.parse(c.fecha!);
-      return !fecha.isBefore(limite) && fecha.isBefore(hoy);
-    } catch (_) {
-      return false;
-    }
-  }).toList()
-    ..sort((a, b) => (b.fecha ?? '').compareTo(a.fecha ?? ''));
-});
 
 // ── Tab principal ─────────────────────────────────────────────────────────────
 
@@ -100,11 +72,17 @@ class _CotizacionesTabState extends ConsumerState<CotizacionesTab>
 
         return RefreshIndicator(
           color: AppColors.primary,
-          onRefresh: () async => ref.invalidate(cotizaciones14dProvider),
+          onRefresh: () async {
+            ref.invalidate(cotizaciones14dProvider);
+            // Esperar la recarga: sin esto el spinner se cerraba al instante.
+            try {
+              await ref.read(cotizaciones14dProvider.future);
+            } catch (_) {}
+          },
           child: ListView.builder(
             padding: EdgeInsets.fromLTRB(
                 AppSpacing.lg, AppSpacing.md, AppSpacing.lg,
-                80 + MediaQuery.of(context).padding.bottom),
+                AppSpacing.xxl * 2 + MediaQuery.of(context).padding.bottom),
             itemCount: items.length + 1,
             itemBuilder: (_, i) {
               if (i == 0) {
@@ -123,13 +101,13 @@ class _CotizacionesTabState extends ConsumerState<CotizacionesTab>
                 return _DiaHeader(label: item);
               }
               final c = item as CotizacionResponse;
-              return FadeSlideListItem(
-                index: i,
-                child: CotizacionConvertirCard(
-                  key: ValueKey(c.idCotizacion),
-                  cotizacion: c,
-                ),
+              final card = CotizacionConvertirCard(
+                key: ValueKey(c.idCotizacion),
+                cotizacion: c,
               );
+              return i < kItemsAnimados
+                  ? FadeSlideListItem(index: i, child: card)
+                  : card;
             },
           ),
         );
@@ -170,9 +148,7 @@ class _MetricasRow extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Text(
                 diasLabel.toUpperCase(),
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+                style: AppTextStyles.chipLabel.copyWith(
                   color: AppColors.textFaint,
                   letterSpacing: 0.8,
                 ),
@@ -234,11 +210,10 @@ class _MetItem extends StatelessWidget {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(value,
-                    style: TextStyle(
-                      fontSize:   label == 'TOTAL' ? 22 : 20,
-                      fontWeight: FontWeight.w800,
-                      color:      valueColor,
-                    ),
+                    style: (label == 'TOTAL'
+                            ? AppTextStyles.metricValueLg
+                            : AppTextStyles.metricValue)
+                        .copyWith(color: valueColor),
                     maxLines: 1),
               ),
             ],
@@ -263,7 +238,7 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: AppSpacing.lg),
             Text('Sin cotizaciones en 14 días',
                 style: AppTextStyles.body.copyWith(color: AppColors.textMuted)),
-            const SizedBox(height: AppSpacing.xs + 2),
+            const SizedBox(height: AppSpacing.sm),
             Text(
               'Las cotizaciones aparecen aquí al crearlas',
               style: AppTextStyles.bodySmall.copyWith(color: AppColors.textFaint),
@@ -290,7 +265,7 @@ class _CotizShimmer extends StatelessWidget {
         highlightColor: AppColors.primaryPale,
         child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 80),
+              AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.xxl * 2),
           itemCount: 5,
           itemBuilder: (_, i) => Container(
             margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -321,12 +296,7 @@ class _DiaHeader extends StatelessWidget {
         child: Row(children: [
           Text(
             label.toUpperCase(),
-            style: const TextStyle(
-              fontSize:      11,
-              fontWeight:    FontWeight.w700,
-              color:         AppColors.textMuted,
-              letterSpacing: 0.8,
-            ),
+            style: AppTextStyles.chipLabel.copyWith(letterSpacing: 0.8),
           ),
           const SizedBox(width: AppSpacing.sm),
           const Expanded(
@@ -338,20 +308,9 @@ class _DiaHeader extends StatelessWidget {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+// El provider excluye las cotizaciones de hoy: no hace falta caso "hoy".
 String _diaKey(String iso) {
-  try {
-    final d = DateTime.parse(iso);
-    const meses = [
-      '', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
-      'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
-    ];
-    const dias = ['', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
-    final now = nowPeru();
-    if (d.year == now.year && d.month == now.month && d.day == now.day) {
-      return 'hoy · ${d.day} ${meses[d.month]}';
-    }
-    return '${dias[d.weekday]} ${d.day} ${meses[d.month]}';
-  } catch (_) {
-    return 'fecha desconocida';
-  }
+  final d = DateTime.tryParse(iso);
+  if (d == null) return 'fecha desconocida';
+  return '${diasCortos[d.weekday]} ${d.day} ${mesesCortos[d.month]}';
 }

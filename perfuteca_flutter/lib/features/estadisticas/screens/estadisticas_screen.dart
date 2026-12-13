@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/features/estadisticas/providers/cotizaciones_14d_provider.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
 import 'package:perfuteca/features/estadisticas/screens/analisis_tab.dart';
 import 'package:perfuteca/features/estadisticas/screens/clientes_tab.dart';
@@ -24,7 +25,9 @@ class _EstadisticasScreenState extends ConsumerState<EstadisticasScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tab;
   bool _refrescando = false;
-  int  _masTabKey   = 0;
+  // Al volver a "Más" desde otra pestaña se muestra el menú; las secciones
+  // ya abiertas siguen montadas (conservan búsqueda/filtros y no recargan).
+  final _masKey = GlobalKey<_MasTabState>();
 
   @override
   void initState() {
@@ -32,7 +35,7 @@ class _EstadisticasScreenState extends ConsumerState<EstadisticasScreen>
     _tab = TabController(length: 3, vsync: this);
     _tab.addListener(() {
       if (_tab.index == 2 && _tab.previousIndex != 2) {
-        setState(() => _masTabKey++);
+        _masKey.currentState?.volverAlMenu();
       }
     });
   }
@@ -102,10 +105,8 @@ class _EstadisticasScreenState extends ConsumerState<EstadisticasScreen>
           indicatorSize:    TabBarIndicatorSize.tab,
           indicatorPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
           labelStyle: AppTextStyles.button.copyWith(fontSize: 11),
-          unselectedLabelStyle: const TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-          ),
+          unselectedLabelStyle:
+              AppTextStyles.caption.copyWith(fontWeight: FontWeight.w500),
           tabs: const [
             Tab(
               icon: Icon(Icons.dashboard_rounded, size: 18),
@@ -134,7 +135,7 @@ class _EstadisticasScreenState extends ConsumerState<EstadisticasScreen>
               children: [
                 const ResumenTab(),
                 const HistoricoTab(),
-                _MasTab(key: ValueKey(_masTabKey)),
+                _MasTab(key: _masKey),
               ],
             ),
           ),
@@ -147,18 +148,45 @@ class _EstadisticasScreenState extends ConsumerState<EstadisticasScreen>
 // ── Tab "Más" — menú de navegación interna ─────────────────────────────────────
 
 class _MasTab extends ConsumerStatefulWidget {
-  // ignore: unused_element
   const _MasTab({super.key});
 
   @override
   ConsumerState<_MasTab> createState() => _MasTabState();
 }
 
-class _MasTabState extends ConsumerState<_MasTab> {
+class _MasTabState extends ConsumerState<_MasTab>
+    with AutomaticKeepAliveClientMixin {
+  // Sin keep-alive el TabBarView destruía esta pestaña al salir de ella y
+  // las secciones visitadas se volvían a montar (y a pedir datos).
+  @override
+  bool get wantKeepAlive => true;
+
   // Orden fijo — define el índice de cada sección dentro del IndexedStack.
   static const _secciones = ['ventas', 'clientes', 'stock', 'cotizaciones'];
 
   String? _seccion;
+  // Secciones abiertas al menos una vez. Solo esas se montan: antes el
+  // IndexedStack construía las 4 al entrar a "Más" y cada una pedía sus
+  // datos (historial, todos los clientes, catálogo completo, cotizaciones)
+  // aunque solo se mirara el menú.
+  final _visitadas = <String>{};
+
+  void volverAlMenu() {
+    if (_seccion != null) setState(() => _seccion = null);
+  }
+
+  void _abrir(String s) => setState(() {
+        _seccion = s;
+        _visitadas.add(s);
+      });
+
+  Widget _seccionWidget(String s) => switch (s) {
+        'ventas'       => const VentasTab(),
+        'clientes'     => const ClientesTab(),
+        'stock'        => const AnalisisTab(),
+        'cotizaciones' => const CotizacionesTab(),
+        _              => const SizedBox.shrink(),
+      };
 
   String _titulo(String seccion) => switch (seccion) {
     'ventas'       => 'Ventas',
@@ -170,12 +198,12 @@ class _MasTabState extends ConsumerState<_MasTab> {
 
   @override
   Widget build(BuildContext context) {
-    // IndexedStack (no un swap condicional) mantiene las 4 secciones montadas
-    // permanentemente — sin esto, cada vuelta al menú "Más" destruía la
-    // sección y perdía su búsqueda/filtros, aunque VentasTab/ClientesTab/
-    // AnalisisTab/CotizacionesTab llevan wantKeepAlive:true (ese mixin solo
-    // protege contra remoción por virtualización dentro de un
-    // TabBarView/PageView/lista lazy, no contra sacar el widget del árbol).
+    super.build(context);
+    // IndexedStack (no un swap condicional) mantiene montadas las secciones
+    // ya visitadas — sin esto, cada vuelta al menú destruía la sección y
+    // perdía su búsqueda/filtros (wantKeepAlive solo protege contra la
+    // virtualización de TabBarView/listas, no contra sacar el widget del
+    // árbol). Las no visitadas son un SizedBox: no piden datos.
     final index = _seccion == null ? 0 : _secciones.indexOf(_seccion!) + 1;
 
     return Column(
@@ -188,7 +216,7 @@ class _MasTabState extends ConsumerState<_MasTab> {
             child: Row(
               children: [
                 IconButton(
-                  onPressed: () => setState(() => _seccion = null),
+                  onPressed: volverAlMenu,
                   icon: const Icon(Icons.arrow_back_rounded),
                   color: AppColors.textPrimary,
                   padding: EdgeInsets.zero,
@@ -208,11 +236,11 @@ class _MasTabState extends ConsumerState<_MasTab> {
           child: IndexedStack(
             index: index,
             children: [
-              _MenuMas(onSelect: (s) => setState(() => _seccion = s)),
-              const VentasTab(),
-              const ClientesTab(),
-              const AnalisisTab(),
-              const CotizacionesTab(),
+              _MenuMas(onSelect: _abrir),
+              for (final s in _secciones)
+                _visitadas.contains(s)
+                    ? _seccionWidget(s)
+                    : const SizedBox.shrink(),
             ],
           ),
         ),

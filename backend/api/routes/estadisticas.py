@@ -21,13 +21,19 @@ _cache_stats: Optional[dict] = None
 _cache_ts: float = 0.0
 _STATS_TTL = 300.0  # seconds
 _stats_lock = threading.Lock()
+# Sube en cada invalidación. /resumen y /historico calculan FUERA del lock
+# (no bloquear lecturas en caché mientras se agrega); si una venta invalida
+# durante ese cálculo, el resultado ya es viejo y no debe guardarse — sin
+# esto quedaba servido como fresco hasta 5 min.
+_stats_gen: int = 0
 
 
 def _invalidar_cache_stats() -> None:
-    global _cache_stats, _cache_ts
+    global _cache_stats, _cache_ts, _stats_gen
     with _stats_lock:
         _cache_stats = None
         _cache_ts = 0.0
+        _stats_gen += 1
     _invalidar_cache_historico()
 
 
@@ -190,6 +196,7 @@ def get_resumen(repo: SheetsRepository = Depends(get_repo)):
     with _stats_lock:
         if _cache_stats is not None and (now - _cache_ts) < _STATS_TTL:
             return _cache_stats
+        gen = _stats_gen
 
     try:
         df = get_ventas_cached(repo)
@@ -208,8 +215,9 @@ def get_resumen(repo: SheetsRepository = Depends(get_repo)):
     result = _compute_resumen(df, pendientes_count)
     result["pendientes_por_envio"] = _pendientes_por_envio(df)
     with _stats_lock:
-        _cache_stats = result
-        _cache_ts = time.monotonic()
+        if gen == _stats_gen:
+            _cache_stats = result
+            _cache_ts = time.monotonic()
     return result
 
 
@@ -314,6 +322,7 @@ def get_clientes(
 _cache_historico:    Optional[dict] = None
 _cache_historico_ts: float = 0.0
 _historico_lock = threading.Lock()
+_historico_gen: int = 0  # mismo esquema que _stats_gen
 
 _MESES_CORTOS = ["", "Ene", "Feb", "Mar", "Abr", "May", "Jun",
                  "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
@@ -325,10 +334,11 @@ _DISTRITO_ACENTOS = str.maketrans(
 
 
 def _invalidar_cache_historico() -> None:
-    global _cache_historico, _cache_historico_ts
+    global _cache_historico, _cache_historico_ts, _historico_gen
     with _historico_lock:
         _cache_historico = None
         _cache_historico_ts = 0.0
+        _historico_gen += 1
 
 
 def _normalizar_distrito(s: str) -> str:
@@ -534,6 +544,7 @@ def get_historico(repo: SheetsRepository = Depends(get_repo)):
     with _historico_lock:
         if _cache_historico is not None and (now - _cache_historico_ts) < _STATS_TTL:
             return _cache_historico
+        gen = _historico_gen
 
     try:
         df = get_ventas_cached(repo)
@@ -542,6 +553,7 @@ def get_historico(repo: SheetsRepository = Depends(get_repo)):
 
     result = _compute_historico(df)
     with _historico_lock:
-        _cache_historico    = result
-        _cache_historico_ts = time.monotonic()
+        if gen == _historico_gen:
+            _cache_historico    = result
+            _cache_historico_ts = time.monotonic()
     return result

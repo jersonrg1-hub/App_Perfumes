@@ -117,11 +117,19 @@ class SheetsRepository:
             and getattr(getattr(exc, "response", None), "status_code", None) == 429
         )
 
-    def _ejecutar_con_reintento(self, fn, contexto: str):
+    def _ejecutar_con_reintento(self, fn, contexto: str, *, idempotente: bool = True):
         """
         Envuelve fn() con resiliencia ante errores de la API de Google.
-        - 429 Rate Limit: backoff exponencial (2s → 60s, 5 intentos)
-        - Otros errores de API: reconecta y reintenta una vez
+        - 429 Rate Limit: backoff exponencial (2s → 60s, 5 intentos). Seguro
+          siempre: Google rechaza la request antes de aplicarla.
+        - Otros errores: reconecta y, solo si idempotente, reintenta una vez.
+
+        idempotente=False para appends (append_rows): un timeout de red puede
+        llegar DESPUÉS de que Sheets ya escribió las filas — reintentar a
+        ciegas las duplicaría. Se reconecta y se relanza el error; quien
+        llama decide (ver _append_rows_verificado, que verifica y reintenta).
+        Lecturas y escrituras de valor absoluto (update/batch_update de una
+        celda a un valor fijo) sí son idempotentes: repetirlas da lo mismo.
         """
         @retry(
             retry=retry_if_exception(self._es_rate_limit),
@@ -138,8 +146,14 @@ class SheetsRepository:
             if self._es_rate_limit(e):
                 logger.error(f"[{contexto}] Rate limit persistente tras 5 intentos")
                 raise
-            logger.warning(f"[{contexto}] {type(e).__name__} — reconectando y reintentando...")
             self.invalidate_connection()
+            if not idempotente:
+                logger.error(
+                    f"[{contexto}] {type(e).__name__} — escritura no idempotente, "
+                    f"sin reintento (pudo haberse aplicado): {e}"
+                )
+                raise
+            logger.warning(f"[{contexto}] {type(e).__name__} — reconectando y reintentando...")
             return fn()
 
     # ── Helpers internos ──────────────────────────────────────────────────────
@@ -317,12 +331,50 @@ class SheetsRepository:
 
     # ── Escrituras ────────────────────────────────────────────────────────────
 
-    def append_sale_rows(self, rows: list[list]) -> None:
+    def _append_rows_verificado(self, worksheet: str, rows: list[list], contexto: str) -> None:
+        """
+        append_rows sin duplicar ante fallos ambiguos. rows[0][0] es el ID
+        (V###/C###) que identifica la escritura.
+
+        Si el append falla con algo que no es 429 (timeout, conexión vieja
+        tras inactividad, 5xx de Google), no se sabe si Sheets alcanzó a
+        escribir. Se relee la columna de IDs: si el ID ya está, el append se
+        aplicó -> éxito; si no está, se reintenta UNA vez. Si ni siquiera se
+        puede verificar, se propaga el error original: un error visible es
+        preferible a una venta duplicada.
+        """
+        id_ref = str(rows[0][0])
+
         def _write():
-            self._get_worksheet(WORKSHEET_VENTAS).append_rows(
+            self._get_worksheet(worksheet).append_rows(
                 rows, value_input_option="USER_ENTERED"
             )
-        self._ejecutar_con_reintento(_write, "append_sale_rows")
+
+        try:
+            self._ejecutar_con_reintento(_write, contexto, idempotente=False)
+            return
+        except Exception as e:
+            if self._es_rate_limit(e):
+                raise
+            error_original = e
+
+        try:
+            ids = self._get_worksheet(worksheet).col_values(1)
+        except Exception as e_verif:
+            logger.error(
+                f"[{contexto}] no se pudo verificar si {id_ref} se escribió "
+                f"({type(e_verif).__name__}) — sin reintento"
+            )
+            raise error_original
+
+        if id_ref in ids:
+            logger.warning(f"[{contexto}] {id_ref} sí se escribió pese al error — sin reintento")
+            return
+        logger.warning(f"[{contexto}] {id_ref} no se escribió — reintentando una vez")
+        _write()
+
+    def append_sale_rows(self, rows: list[list]) -> None:
+        self._append_rows_verificado(WORKSHEET_VENTAS, rows, "append_sale_rows")
 
     def mark_sales_delivered_batch(self, filas: list[int], col_estado: int) -> None:
         peticiones = [
@@ -359,11 +411,7 @@ class SheetsRepository:
             "Enviado",
             alias or "",
         ]
-        def _write():
-            self._get_worksheet(WORKSHEET_COTIZACIONES).append_rows(
-                [fila], value_input_option="USER_ENTERED"
-            )
-        self._ejecutar_con_reintento(_write, "save_quote")
+        self._append_rows_verificado(WORKSHEET_COTIZACIONES, [fila], "save_quote")
         return id_cotizacion
 
     @staticmethod

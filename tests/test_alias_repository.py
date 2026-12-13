@@ -21,7 +21,7 @@ def test_save_quote_incluye_alias_como_septima_columna():
     ws.col_values.return_value = ["ID_Cotizacion"]  # sin IDs previos -> C001
 
     with patch.object(repo, "_get_worksheet", return_value=ws), \
-         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx: fn()):
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx, **kw: fn()):
         id_cot = repo.save_quote(
             celular="987654321",
             items=[{"marca": "Dior", "perfume": "Sauvage", "id_perfume": "P001",
@@ -42,7 +42,7 @@ def test_save_quote_sin_alias_escribe_string_vacio():
     ws.col_values.return_value = ["ID_Cotizacion"]
 
     with patch.object(repo, "_get_worksheet", return_value=ws), \
-         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx: fn()):
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx, **kw: fn()):
         repo.save_quote(
             celular="987654321",
             items=[{"marca": "Dior", "perfume": "Sauvage", "id_perfume": "P001",
@@ -70,7 +70,7 @@ def test_register_complete_sale_incluye_alias_en_cada_fila():
     }
 
     with patch.object(repo, "_get_worksheet", return_value=ws), \
-         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx: fn()), \
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx, **kw: fn()), \
          patch.object(repo, "fetch_catalog", return_value=MagicMock(empty=True)):
         try:
             repo.register_complete_sale(cesta, cliente, merma_pct=0.04)
@@ -95,7 +95,7 @@ def test_register_complete_sale_sin_alias_escribe_string_vacio():
     }
 
     with patch.object(repo, "_get_worksheet", return_value=ws), \
-         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx: fn()), \
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx, **kw: fn()), \
          patch.object(repo, "fetch_catalog", return_value=MagicMock(empty=True)):
         try:
             repo.register_complete_sale(cesta, cliente, merma_pct=0.04)

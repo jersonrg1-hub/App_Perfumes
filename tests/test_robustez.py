@@ -40,27 +40,66 @@ def test_reintento_no_idempotente_no_repite_tras_error_generico():
     inv.assert_called_once()
 
 
-def test_append_sale_rows_no_duplica_si_falla_la_respuesta():
-    repo = _repo()
+def _ws_falla_append(ids_en_hoja, *, segundo_ok=True):
+    """Worksheet cuyo primer append_rows falla (timeout). col_values(1)
+    devuelve lo que la hoja tiene tras el fallo."""
     ws = MagicMock()
-    ws.append_rows.side_effect = ConnectionError("read timeout")
+    ws.append_rows.side_effect = (
+        [ConnectionError("read timeout"), None] if segundo_ok
+        else ConnectionError("read timeout")
+    )
+    ws.col_values.return_value = ids_en_hoja
+    return ws
+
+
+def _append_venta(repo, ws):
     with patch.object(repo, "_get_worksheet", return_value=ws), \
          patch.object(repo, "invalidate_connection"):
-        with pytest.raises(ConnectionError):
-            repo.append_sale_rows([["V001"]])
+        repo.append_sale_rows([["V007", "2026-01-01"], ["V007", "2026-01-01"]])
+
+
+def test_append_fallido_pero_aplicado_no_reintenta():
+    """Timeout tras escribir: el ID ya está en la hoja -> éxito, sin duplicar."""
+    repo = _repo()
+    ws = _ws_falla_append(["ID_Compra", "V006", "V007", "V007"])
+    _append_venta(repo, ws)
     assert ws.append_rows.call_count == 1
 
 
-def test_save_quote_no_duplica_si_falla_la_respuesta():
+def test_append_fallido_no_aplicado_reintenta_una_vez():
+    """Conexión vieja / 5xx antes de escribir: el ID no está -> reintenta."""
     repo = _repo()
-    ws = MagicMock()
-    ws.append_rows.side_effect = ConnectionError("read timeout")
+    ws = _ws_falla_append(["ID_Compra", "V006"])
+    _append_venta(repo, ws)
+    assert ws.append_rows.call_count == 2
+
+
+def test_append_no_aplicado_y_reintento_falla_propaga():
+    repo = _repo()
+    ws = _ws_falla_append(["ID_Compra", "V006"], segundo_ok=False)
+    with pytest.raises(ConnectionError):
+        _append_venta(repo, ws)
+    assert ws.append_rows.call_count == 2
+
+
+def test_append_si_no_se_puede_verificar_propaga_sin_reintentar():
+    """Sin poder leer la hoja no se sabe si se aplicó: mejor error que duplicado."""
+    repo = _repo()
+    ws = _ws_falla_append([])
+    ws.col_values.side_effect = ConnectionError("sigue caído")
+    with pytest.raises(ConnectionError):
+        _append_venta(repo, ws)
+    assert ws.append_rows.call_count == 1
+
+
+def test_save_quote_fallido_pero_aplicado_no_duplica():
+    repo = _repo()
+    ws = _ws_falla_append(["ID_Cotizacion", "C001"])
     items = [{"marca": "M", "perfume": "P", "ml": 5, "precio": 10.0, "id_perfume": "1"}]
     with patch.object(repo, "_get_worksheet", return_value=ws), \
          patch.object(repo, "get_next_quote_id", return_value="C001"), \
          patch.object(repo, "invalidate_connection"):
-        with pytest.raises(ConnectionError):
-            repo.save_quote("987654321", items, 10.0)
+        assert repo.save_quote("987654321", items, 10.0) == "C001"
     assert ws.append_rows.call_count == 1
 
 

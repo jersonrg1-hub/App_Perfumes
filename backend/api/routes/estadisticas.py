@@ -52,8 +52,14 @@ def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
     mes_df = entregadas[
         _valid & (_fechas_ts.dt.year == hoy.year) & (_fechas_ts.dt.month == hoy.month)
     ]
-    mes_prev_df = entregadas[
+    _mask_prev = (
         _valid & (_fechas_ts.dt.year == prev.year) & (_fechas_ts.dt.month == prev.month)
+    )
+    mes_prev_df = entregadas[_mask_prev]
+    # Mes pasado hasta el mismo día del mes (comparación justa con el mes en
+    # curso). Si el mes pasado es más corto (ej. 31 mar → feb), entra completo.
+    mes_prev_a_fecha_df = entregadas[
+        _mask_prev & (_fechas_ts.dt.day <= min(hoy.day, prev.day))
     ]
 
     # Semanal (lunes a domingo de la semana actual)
@@ -119,6 +125,10 @@ def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
             "ventas": int(mes_prev_df["ID_Compra"].nunique()) if "ID_Compra" in mes_prev_df.columns else 0,
             "total": float(mes_prev_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in mes_prev_df.columns else 0.0,
         },
+        "mes_pasado_a_fecha": {
+            "ventas": int(mes_prev_a_fecha_df["ID_Compra"].nunique()) if "ID_Compra" in mes_prev_a_fecha_df.columns else 0,
+            "total": float(mes_prev_a_fecha_df["Precio_Cobrado"].sum()) if "Precio_Cobrado" in mes_prev_a_fecha_df.columns else 0.0,
+        },
         "pendientes": pendientes_count,
         "semanal": semanal,
         "semana_anterior_total": sem_total_ant,
@@ -139,6 +149,7 @@ def _empty_resumen(pendientes_count: int) -> dict:
         "hoy": {"ventas": 0, "total": 0.0, "ml": 0},
         "mes": {"ventas": 0, "total": 0.0, "ml": 0},
         "mes_pasado": {"ventas": 0, "total": 0.0},
+        "mes_pasado_a_fecha": {"ventas": 0, "total": 0.0},
         "pendientes": pendientes_count,
         "semanal": [],
         "semana_anterior_total": 0.0,
@@ -149,6 +160,22 @@ def _empty_resumen(pendientes_count: int) -> dict:
         "top_completos": [],
         "clientes_top": [],
     }
+
+
+def _pendientes_por_envio(df: pd.DataFrame) -> dict:
+    """Órdenes pendientes (ID_Compra únicos) por Tipo_Envio; vacío → "Otro"."""
+    if df.empty or "Estado" not in df.columns or "ID_Compra" not in df.columns:
+        return {}
+    pend = df[df["Estado"] == "Pendiente"]
+    if pend.empty:
+        return {}
+    if "Tipo_Envio" in pend.columns:
+        tipo = pend["Tipo_Envio"].fillna("").astype(str).str.strip()
+    else:
+        tipo = pd.Series("", index=pend.index)
+    tipo = tipo.where(tipo != "", "Otro")
+    conteo = pend.assign(_tipo=tipo).groupby("_tipo")["ID_Compra"].nunique()
+    return {str(k): int(v) for k, v in conteo.items()}
 
 
 @router.get("/resumen", summary="Métricas pre-agregadas para dashboard Flutter")
@@ -179,6 +206,7 @@ def get_resumen(repo: SheetsRepository = Depends(get_repo)):
             pendientes_count = len(pend_df)
 
     result = _compute_resumen(df, pendientes_count)
+    result["pendientes_por_envio"] = _pendientes_por_envio(df)
     with _stats_lock:
         _cache_stats = result
         _cache_ts = time.monotonic()

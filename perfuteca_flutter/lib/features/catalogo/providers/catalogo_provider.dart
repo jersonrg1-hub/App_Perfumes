@@ -169,13 +169,18 @@ class CatalogoNotifier extends Notifier<CatalogoState> {
   /// Carga todas las páginas restantes (usado por selectores que necesitan
   /// el catálogo completo para buscar/filtrar, ej. nueva cotización).
   Future<void> loadAll() async {
-    while (state.isLoading || state.isLoadingMore) {
-      await Future.delayed(const Duration(milliseconds: 50));
-    }
-    // loadMore() no baja hasMore cuando falla — sin este chequeo, un error
-    // de red (offline, backend caído) deja hasMore=true para siempre y este
-    // while reintenta sin límite ni espera, martillando el backend.
+    // loadMore() no baja hasMore cuando falla — sin el chequeo de error, un
+    // error de red (offline, backend caído) deja hasMore=true para siempre y
+    // este while reintenta sin límite ni espera, martillando el backend.
     while (state.hasMore && state.error == null) {
+      // Esperar con un Timer mientras otro load()/loadMore() está en curso:
+      // ahí loadMore() vuelve sin hacer nada, y llamarlo en loop giraba solo
+      // en microtasks — la respuesta de red nunca se procesaba y la app se
+      // congelaba (p. ej. ↻ de Ventas mientras otro loadAll() paginaba).
+      if (state.isLoading || state.isLoadingMore) {
+        await Future.delayed(const Duration(milliseconds: 50));
+        continue;
+      }
       await loadMore();
     }
   }
@@ -205,14 +210,28 @@ String normalizeId(String id) {
   return n != null ? n.toInt().toString() : id;
 }
 
+/// Derivado de [catalogoProvider] en vez de pedir el catálogo por su cuenta:
+/// antes Pendientes/Agradecer/Notas/Estadísticas bajaban el catálogo entero
+/// otra vez aunque `catalogoProvider` ya lo tuviera.
+///
+/// - Primer build: completa el catálogo con `loadAll()` (sin red si ya está
+///   todo cargado).
+/// - Rebuild por `invalidate`/`refresh` (pull-to-refresh o reintentar en
+///   Resumen, Histórico, Historial, Notas): recarga el catálogo desde la red
+///   (bypassCache) antes de armar el mapa — así perfumes nuevos siguen
+///   resolviendo nombre igual que cuando este provider hacía su propio fetch.
 final perfumesMapProvider = FutureProvider<Map<String, Perfume>>((ref) async {
-  final repo = ref.watch(catalogoRepositoryProvider);
-  // bypassCache: true — el cache HTTP de 6h (cache_config.dart) puede quedar
-  // desactualizado si se agregan perfumes nuevos al catálogo; sin esto,
-  // perfumes con ID reciente no resuelven nombre en ventas/estadísticas
-  // hasta que expire el cache.
-  final page = await repo.getCatalogo(limit: 500, bypassCache: true);
+  // En un rebuild Riverpod conserva el valor/error anterior en ref.state;
+  // en el primer build no hay ninguno.
+  final esRecarga = ref.state.hasValue || ref.state.hasError;
+  final notifier = ref.read(catalogoProvider.notifier);
+  // Si tiene éxito publica estado sin error; si falla, deja el error y el
+  // mapa lo propaga abajo (las pantallas muestran reintentar).
+  if (esRecarga) await notifier.refreshPreservandoProfundidad();
+  await notifier.loadAll();
+  final estado = ref.read(catalogoProvider);
+  if (estado.error != null) throw estado.error!;
   return {
-    for (final p in page.items) normalizeId(p.idPerfume): p,
+    for (final p in estado.perfumes) normalizeId(p.idPerfume): p,
   };
 });

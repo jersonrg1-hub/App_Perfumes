@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/utils/antiguedad_venta.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/venta.dart';
@@ -125,6 +126,28 @@ final porAgradecerProvider = FutureProvider<List<VentaResponse>>((ref) {
 /// la pestaña en ventas_screen.
 final agradecimientoRemovidosProvider =
     StateProvider<Set<String>>((ref) => const {});
+
+/// Órdenes por agradecer ya agrupadas, sin las ocultadas optimistamente y
+/// ordenadas de más reciente a más antigua, más las vencidas (para el
+/// banner "omitir vencidas"). Se calcula una vez por cambio de datos en vez
+/// de en cada build de AgradecerScreen. Mantiene loading/error del origen.
+final agradecerOrdenesProvider = Provider<
+    AsyncValue<({List<OrdenAgrupada> ordenes, List<OrdenAgrupada> vencidas})>>(
+  (ref) {
+    final removidos = ref.watch(agradecimientoRemovidosProvider);
+    return ref.watch(porAgradecerProvider).whenData((ventas) {
+      final ordenes = agruparOrdenes(ventas)
+          .where((o) => !removidos.contains(o.idCompra))
+          .toList()
+        ..sort((a, b) => (b.fecha ?? '').compareTo(a.fecha ?? ''));
+      final vencidas = ordenes.where((o) {
+        final d = diasDesdeVenta(o.fecha);
+        return d != null && d >= diasAgradecimientoVencido;
+      }).toList();
+      return (ordenes: ordenes, vencidas: vencidas);
+    });
+  },
+);
 
 class AgradecimientoNotifier extends Notifier<void> {
   @override

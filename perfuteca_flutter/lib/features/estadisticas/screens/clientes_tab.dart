@@ -85,6 +85,13 @@ class _ClientesViewState extends ConsumerState<_ClientesView> {
         onRetry: () => ref.invalidate(clientesStatsProvider),
       ),
       data: (clientes) {
+        // Top 3 por gasto sobre la lista completa — no cambia con orden/búsqueda.
+        final porGasto = clientes.where((c) => c.totalGastado > 0).toList()
+          ..sort((a, b) => b.totalGastado.compareTo(a.totalGastado));
+        final medallas = <String, int>{
+          for (var i = 0; i < porGasto.length && i < 3; i++)
+            porGasto[i].celular: i + 1,
+        };
         final ordenados = _sorted(clientes);
         final q         = _buscar.toLowerCase();
         final filtrados = q.isEmpty
@@ -195,7 +202,10 @@ class _ClientesViewState extends ConsumerState<_ClientesView> {
                       itemCount: filtrados.length,
                       itemBuilder: (_, i) => FadeSlideListItem(
                             index: i,
-                            child: _ClienteCard(cliente: filtrados[i]),
+                            child: _ClienteCard(
+                              cliente: filtrados[i],
+                              medalla: medallas[filtrados[i].celular],
+                            ),
                           ),
                     ),
             ),
@@ -281,11 +291,63 @@ class _AvatarIniciales extends StatelessWidget {
       );
 }
 
+// ── Medalla top 3 por gasto ───────────────────────────────────────────────────
+
+class _MedallaBadge extends StatelessWidget {
+  const _MedallaBadge({required this.pos});
+  final int pos;
+
+  Color get _color => switch (pos) {
+        1 => AppColors.trophy,
+        2 => AppColors.medalSilver,
+        _ => AppColors.medalBronze,
+      };
+
+  String get _tooltip => switch (pos) {
+        1 => 'Top 1 en gasto',
+        2 => 'Top 2 en gasto',
+        _ => 'Top 3 en gasto',
+      };
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: _tooltip,
+        child: Container(
+          width: 18,
+          height: 18,
+          decoration: BoxDecoration(
+            color: _color,
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.surface, width: 2),
+            boxShadow: const [
+              BoxShadow(
+                color: AppColors.shadowColor,
+                blurRadius: 2,
+                offset: Offset(0, 1),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            '$pos',
+            style: const TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
+              color: AppColors.surface,
+              height: 1,
+            ),
+          ),
+        ),
+      );
+}
+
 // ── Tarjeta de cliente ────────────────────────────────────────────────────────
 
 class _ClienteCard extends ConsumerStatefulWidget {
-  const _ClienteCard({required this.cliente});
+  const _ClienteCard({required this.cliente, this.medalla});
   final ClienteStat cliente;
+  /// 1/2/3 si está en el top 3 por gasto, null si no.
+  final int? medalla;
 
   @override
   ConsumerState<_ClienteCard> createState() => _ClienteCardState();
@@ -350,7 +412,19 @@ class _ClienteCardState extends ConsumerState<_ClienteCard> {
               padding: const EdgeInsets.all(AppSpacing.md),
               child: Row(
                 children: [
-                  _AvatarIniciales(nombre: c.nombre),
+                  widget.medalla == null
+                      ? _AvatarIniciales(nombre: c.nombre)
+                      : Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            _AvatarIniciales(nombre: c.nombre),
+                            Positioned(
+                              right: -4,
+                              bottom: -4,
+                              child: _MedallaBadge(pos: widget.medalla!),
+                            ),
+                          ],
+                        ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Column(

@@ -84,3 +84,21 @@ def test_pendientes_por_envio_cuenta_ordenes_unicas():
 def test_pendientes_por_envio_df_vacio():
     from backend.api.routes.estadisticas import _pendientes_por_envio
     assert _pendientes_por_envio(pd.DataFrame()) == {}
+
+
+def test_semana_anterior_a_fecha_corta_en_el_mismo_dia_de_semana():
+    # Hoy miércoles 2026-06-17 → semana anterior lunes 8 a miércoles 10.
+    df = pd.DataFrame([
+        _venta("V1", date(2026, 6, 8), 10.0),    # lun anterior → entra
+        _venta("V2", date(2026, 6, 10), 20.0),   # mié anterior → entra
+        _venta("V3", date(2026, 6, 11), 40.0),   # jue anterior → solo completa
+        _venta("V4", date(2026, 6, 16), 5.0),    # semana actual
+    ])
+    r = _resumen(df, date(2026, 6, 17))
+    assert r["semana_anterior_a_fecha_total"] == pytest.approx(30.0)
+    assert r["semana_anterior_total"] == pytest.approx(70.0)
+
+
+def test_empty_resumen_tiene_semana_anterior_a_fecha():
+    from backend.api.routes.estadisticas import _empty_resumen
+    assert _empty_resumen(0)["semana_anterior_a_fecha_total"] == 0.0

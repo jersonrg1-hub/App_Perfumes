@@ -217,6 +217,7 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
           comprador: orden.comprador,
           cantidad: orden.items.length,
           recurrente: orden.esClienteRecurrente,
+          tipoEnvio: orden.tipoEnvio,
         ),
       );
     }
@@ -314,10 +315,20 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                       '${orden.celular != null ? ' · ${orden.celular}' : ''}',
                       style: AppTextStyles.bodySmall,
                     ),
-                    if (diasDesdeVenta(orden.fecha) case final dias?) ...[
-                      const SizedBox(height: AppSpacing.xs),
-                      _AntiguedadChip(dias: dias),
-                    ],
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        if (diasDesdeVenta(orden.fecha) case final dias?)
+                          _AntiguedadChip(dias: dias),
+                        // Shalom: la antigüedad cuenta desde la venta, el
+                        // pedido pudo llegar días después.
+                        if (GrupoEnvio.de(orden.tipoEnvio)
+                            case final grupo when grupo != GrupoEnvio.otros)
+                          _EnvioChip(grupo: grupo),
+                      ],
+                    ),
                     if (orden.esClienteRecurrente) ...[
                       const SizedBox(height: AppSpacing.xs),
                       Row(
@@ -454,6 +465,41 @@ class _VencidasBanner extends StatelessWidget {
                         strokeWidth: 2, color: AppColors.primaryDark),
                   )
                 : Text(plural ? 'Omitir todas' : 'Omitir'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pill con el tipo de envío (Motorizado / Shalom).
+class _EnvioChip extends StatelessWidget {
+  const _EnvioChip({required this.grupo});
+  final GrupoEnvio grupo;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm, vertical: AppSpacing.xs / 2),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceVariant,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            grupo == GrupoEnvio.shalom
+                ? Icons.local_shipping_outlined
+                : Icons.two_wheeler_rounded,
+            size: 12,
+            color: AppColors.textMuted,
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Text(
+            grupo.label,
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
           ),
         ],
       ),

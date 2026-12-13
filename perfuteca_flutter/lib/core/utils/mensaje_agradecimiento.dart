@@ -4,13 +4,23 @@
 /// 2+ → plural ("tus N decants"). Usa solo el primer nombre de
 /// [comprador]; si está vacío, saludo genérico. [recurrente] = el cliente
 /// ya había comprado antes → bienvenida de vuelta en vez de "por elegirnos".
+/// [tipoEnvio] Shalom/Motorizado → frase sobre la llegada del pedido al
+/// inicio; otro valor o null → sin frase.
 String mensajeAgradecimiento({
   required String? comprador,
   required int cantidad,
   bool recurrente = false,
+  String? tipoEnvio,
 }) {
   final nombre = (comprador ?? '').trim().split(RegExp(r'\s+')).first;
   final saludo = nombre.isEmpty ? '¡Hola! 🌸' : '¡Hola $nombre! 🌸';
+
+  final envio = (tipoEnvio ?? '').trim().toLowerCase();
+  final llegada = envio.contains('shalom')
+      ? 'Esperamos que tu pedido te haya llegado en perfecto estado 📦 '
+      : envio.contains('motor')
+          ? 'Esperamos que hayas recibido tu pedido sin problemas 🛵 '
+          : '';
 
   final gracias = recurrente
       ? '¡Qué alegría tenerte de vuelta! Muchísimas gracias por seguir '
@@ -26,7 +36,7 @@ String mensajeAgradecimiento({
   final parecio = plural ? 'parecieron' : 'pareció';
 
   return '$saludo\n\n'
-      '$gracias $deseo\n\n'
+      '$llegada$gracias $deseo\n\n'
       'Para nosotros es un gusto enorme que formes parte de la familia '
       'Perfuteca. Si tienes cualquier duda o quieres contarnos qué te '
       '$parecio, aquí estamos siempre para ti 💛\n\n'

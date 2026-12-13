@@ -49,12 +49,18 @@ dart run build_runner build --delete-conflicting-outputs # regenerar *.freezed.d
 flutter build apk --release                         # APK en build/app/outputs/flutter-apk/
 ```
 
+Compilar el APK siempre desde `master` al día con `origin` (`git status -sb` antes): una rama desactualizada produce un APK sin los últimos cambios.
+
 ## Repositorio git
 
-- Remote: `https://github.com/jersonrg1-hub/App_Perfumes.git`
-- Branch principal: `main`
-- Un solo repo git en la raíz — abarca `pythonProject/` y `perfuteca_flutter/` (commits mezclan ambos, prefijo `feat(flutter)`/`fix(flutter)` etc. quando aplica solo al frontend).
+- Remote: `https://github.com/jersonrg1-hub/App_Perfumes.git` — **un solo remote para dos repos git**:
+  - **Raíz** (Flutter + docs): branch principal `master`. PRs de Flutter apuntan a `master`.
+  - **`pythonProject/`** (backend): repo git propio, branch principal `main` en el mismo remote. En la raíz está como gitlink, sin `.gitmodules`: clonar la raíz no trae el backend.
+- `git add pythonProject/<archivo>` desde la raíz falla ("Pathspec is in submodule"). Cambios de backend: rama y commit **dentro** de `pythonProject/`; después, en la raíz, `git add pythonProject` solo para mover el puntero.
+- Ramas de backend en el remoto llevan sufijo `-backend` para no chocar con ramas homónimas de la raíz: `git -C pythonProject push -u origin <rama>:<rama>-backend`.
+- Orden de push: primero el backend, después la raíz (el puntero debe existir en el remoto).
+- Prefijos de commit: `feat(flutter)`/`fix(flutter)` en la raíz, `feat(backend)`/`fix(backend)` en el backend.
 
 ## Deploy
 
-Backend en Render — pasos y troubleshooting completos en [pythonProject/DEPLOY_RENDER.md](pythonProject/DEPLOY_RENDER.md). Start command: `uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT --workers 1`.
+Backend en Render, con auto-deploy al hacer push a `main` del backend. Pasos y troubleshooting completos en [pythonProject/DEPLOY_RENDER.md](pythonProject/DEPLOY_RENDER.md). Start command: `uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT --workers 1`.

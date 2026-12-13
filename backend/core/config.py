@@ -79,6 +79,13 @@ COLUMNAS_COTIZACIONES: list[str] = [
 # Posición 1-indexed de la columna "Estado" en COLUMNAS_COTIZACIONES
 COL_ESTADO_COT: int = COLUMNAS_COTIZACIONES.index("Estado") + 1
 
+# Cotizaciones sin respuesta (Enviado/Confirmado) con más de N días pasan a
+# 'Vencida'. Coincide con la ventana de la app (Flutter muestra hoy-14 en
+# adelante): una cotización vence justo cuando deja de verse en la app.
+DIAS_VENCIMIENTO_COT: int = 14
+ESTADO_COT_VENCIDA: str = "Vencida"
+ESTADOS_COT_PENDIENTES: tuple[str, ...] = ("enviado", "confirmado")
+
 # ── Stock ─────────────────────────────────────────────────────────────────────
 
 STOCK_CRITICO: int = 10   # ml — muestra badge rojo

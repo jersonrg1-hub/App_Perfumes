@@ -33,7 +33,9 @@ from cachetools import TTLCache
 from fastapi import HTTPException, Security
 from fastapi.security import APIKeyHeader
 
+from backend.core.config import ESTADO_COT_VENCIDA, hoy_peru
 from backend.repositories.sheets_repository import SheetsRepository
+from backend.services.cotizacion_service import filas_a_vencer
 
 logger = logging.getLogger("perfuteca.api")
 
@@ -127,10 +129,41 @@ def get_ventas_cached(repo: SheetsRepository) -> pd.DataFrame:
     return _leer_o_cargar(_cache_ventas, _lock_ventas, repo.fetch_sales, "ventas")
 
 
+# Último día (Lima) en que se vencieron cotizaciones con éxito. Solo se lee y
+# escribe dentro de la carga del caché de cotizaciones (bajo _lock_cotizaciones).
+_dia_vencimiento_cot = None
+
+
+def _vencer_cotizaciones(repo: SheetsRepository, df: pd.DataFrame) -> pd.DataFrame:
+    """
+    A lo sumo una vez por día: Enviado/Confirmado con más de 14 días → 'Vencida',
+    en la hoja (1 batch_update) y en el df recién cargado. Best-effort: si la
+    escritura falla, la lectura sigue sin cambios y se reintenta en la
+    próxima recarga del caché.
+    """
+    global _dia_vencimiento_cot
+    hoy = hoy_peru()
+    if _dia_vencimiento_cot == hoy:
+        return df
+    filas = filas_a_vencer(df, hoy)
+    if filas:
+        try:
+            repo.update_quotes_status_batch(filas, ESTADO_COT_VENCIDA)
+        except Exception as e:
+            logger.warning("No se pudieron vencer %d cotizaciones: %s", len(filas), e)
+            return df
+        df.loc[df["fila_sheet"].isin(filas), "Estado"] = ESTADO_COT_VENCIDA
+        logger.info("%d cotizaciones marcadas como %s", len(filas), ESTADO_COT_VENCIDA)
+    _dia_vencimiento_cot = hoy
+    return df
+
+
 def get_cotizaciones_cached(repo: SheetsRepository) -> pd.DataFrame:
-    """Cotizaciones desde cache (TTL 5 min) o recarga desde Sheets si expiró."""
+    """Cotizaciones desde cache (TTL 5 min) o recarga desde Sheets si expiró.
+    La primera recarga de cada día vence las cotizaciones sin respuesta."""
     return _leer_o_cargar(
-        _cache_cotizaciones, _lock_cotizaciones, repo.fetch_quotes, "cotizaciones"
+        _cache_cotizaciones, _lock_cotizaciones,
+        lambda: _vencer_cotizaciones(repo, repo.fetch_quotes()), "cotizaciones",
     )
 
 

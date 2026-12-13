@@ -25,6 +25,7 @@ class VentasRepository {
     int limit = 50,
     int offset = 0,
     String? estado,
+    DateTime? fecha,
     bool bypassCache = false,
   }) async {
     try {
@@ -34,6 +35,11 @@ class VentasRepository {
           'limit': limit,
           'offset': offset,
           if (estado != null) 'estado': estado,
+          // Solo el día (YYYY-MM-DD) — el backend filtra por fecha de calendario.
+          if (fecha != null)
+            'fecha': '${fecha.year.toString().padLeft(4, '0')}-'
+                '${fecha.month.toString().padLeft(2, '0')}-'
+                '${fecha.day.toString().padLeft(2, '0')}',
         },
         options: bypassCache
             ? _cache.noCache
@@ -55,6 +61,23 @@ class VentasRepository {
     try {
       final res = await _dio.get<List<dynamic>>(
         ApiConstants.ventasPendientes,
+        options: _cache.noCache,
+      );
+      return res.data!
+          .map((e) => VentaResponse.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    } catch (_) {
+      throw const ParseException();
+    }
+  }
+
+  // Por agradecer: siempre frescos — sin caché (igual que pendientes)
+  Future<List<VentaResponse>> getPorAgradecer() async {
+    try {
+      final res = await _dio.get<List<dynamic>>(
+        ApiConstants.ventasPorAgradecer,
         options: _cache.noCache,
       );
       return res.data!
@@ -146,6 +169,22 @@ class VentasRepository {
       await _dio.put<dynamic>(
         ApiConstants.ventaEstado(idVenta),
         data: {'nuevo_estado': nuevoEstado, 'filas_sheet': filasSheet},
+      );
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+
+  /// valor: 'Enviado' | 'Omitido' | 'Pendiente' (deshacer).
+  Future<void> marcarAgradecimiento({
+    required String idVenta,
+    required String valor,
+    required List<int> filasSheet,
+  }) async {
+    try {
+      await _dio.put<dynamic>(
+        ApiConstants.ventaAgradecimiento(idVenta),
+        data: {'valor': valor, 'filas_sheet': filasSheet},
       );
     } on DioException catch (e) {
       throw mapDioError(e);

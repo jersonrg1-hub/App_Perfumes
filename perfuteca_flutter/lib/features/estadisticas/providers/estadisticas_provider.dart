@@ -20,26 +20,29 @@ DateTime nowPeru() {
       u.millisecond, u.microsecond);
 }
 
-// Proveedor principal: datos pre-agregados del backend (reemplaza ventasParaStatsProvider)
+// Proveedor principal: datos pre-agregados del backend (hoy, mes, semana, top)
 final resumenBackendProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   ref.keepAlive();
   return ref.watch(estadisticasRepositoryProvider).getResumen();
 });
 
-// Ventas crudas de TODO el historial — alimenta el detalle de ventas de un
-// día en ResumenTab. El backend cappea cada página a 500 (límite del query
-// param 'limit'), así que se pagina hasta agotar 'has_more' en vez de leer
-// una sola página — de lo contrario un día con ventas antiguas fuera de las
-// últimas 500 aparecía vacío en el detalle.
-final ventasParaStatsProvider = FutureProvider<List<VentaResponse>>((ref) async {
-  ref.keepAlive();
+// Ventas de UN día — alimenta el detalle de ventas de un día en ResumenTab.
+// El backend filtra por fecha (GET /ventas/?fecha=YYYY-MM-DD), así que solo
+// viajan las ventas de ese día sin importar cuántas filas tenga el Sheet.
+// Antes se bajaba TODO el historial paginado (crecía con cada venta).
+// La key se normaliza a medianoche para que la misma fecha comparta caché.
+// Se sigue paginando por si un día excepcional supera 500 items.
+final ventasDelDiaProvider =
+    FutureProvider.autoDispose.family<List<VentaResponse>, DateTime>((ref, dia) async {
   final repo = ref.watch(ventasRepositoryProvider);
   final ventas = <VentaResponse>[];
   var offset = 0;
   while (true) {
-    final page = await repo.getVentas(limit: 500, offset: offset, bypassCache: true);
+    final page = await repo.getVentas(
+      limit: 500, offset: offset, fecha: dia, bypassCache: true,
+    );
     ventas.addAll(page.items);
-    if (!page.hasMore) break;
+    if (!page.hasMore || page.items.isEmpty) break;
     offset += page.items.length;
   }
   return ventas;
@@ -71,11 +74,17 @@ class TopPerfume {
     required this.marca,
     required this.totalMl,
     required this.totalSoles,
+    this.cantidad = 0,
+    this.idPerfume = '',
   });
+  // Id normalizado ("7.0" → "7") — sirve para navegar a /catalogo/:id.
+  final String idPerfume;
   final String nombre;
   final String marca;
   final int    totalMl;
   final double totalSoles;
+  // Filas de venta (= frascos, en la lista de completos).
+  final int    cantidad;
 }
 
 class ResumenStats {
@@ -91,7 +100,12 @@ class ResumenStats {
     required this.ventasMesPasado,
     required this.totalMesPasado,
     required this.pendientesCount,
-    required this.masVendidos,
+    required this.masVendidosDecants,
+    required this.masVendidosCompletos,
+    required this.fecha,
+    this.totalMesPasadoAFecha,
+    this.ventasMesPasadoAFecha,
+    this.pendientesPorEnvio = const {},
   });
   final int    ventasHoy;
   final double totalHoy;
@@ -104,39 +118,72 @@ class ResumenStats {
   final int    ventasMesPasado;
   final double totalMesPasado;
   final int    pendientesCount;
-  final List<TopPerfume> masVendidos;
+  final List<TopPerfume> masVendidosDecants;
+  final List<TopPerfume> masVendidosCompletos;
+  // Fecha (Perú) con la que se calcularon estos datos. La UI la usa para
+  // etiquetas (mes, "Hoy · …") en vez de nowPeru(): si la app queda abierta
+  // pasada la medianoche, textos y números siguen siendo coherentes.
+  final DateTime fecha;
+  int get diaDelMes => fecha.day;
+  // Mes pasado hasta el mismo día; null si el backend aún no lo envía.
+  final double? totalMesPasadoAFecha;
+  final int?    ventasMesPasadoAFecha;
+  // Órdenes pendientes por Tipo_Envio ("Motorizado", "Shalom", "Otro").
+  final Map<String, int> pendientesPorEnvio;
 
-  double get variacionMes => totalMesPasado > 0
-      ? (totalMes - totalMesPasado) / totalMesPasado * 100
+  bool get comparaAFecha => totalMesPasadoAFecha != null;
+
+  /// Total del mes pasado contra el que se compara el mes en curso.
+  double get totalMesComparable => totalMesPasadoAFecha ?? totalMesPasado;
+  int    get ventasMesComparable => ventasMesPasadoAFecha ?? ventasMesPasado;
+
+  double get variacionMes => totalMesComparable > 0
+      ? (totalMes - totalMesComparable) / totalMesComparable * 100
       : 0;
+
+  /// Promedio diario de los días ya cerrados del mes (excluye hoy, que va
+  /// en curso). Null el día 1: no hay días previos.
+  double? get promedioDiarioMes =>
+      diaDelMes > 1 ? (totalMes - totalHoy) / (diaDelMes - 1) : null;
+
+  double? get variacionHoyVsPromedio {
+    final p = promedioDiarioMes;
+    if (p == null || p <= 0) return null;
+    return (totalHoy - p) / p * 100;
+  }
 }
 
 final resumenStatsProvider = FutureProvider<ResumenStats>((ref) async {
   ref.keepAlive();
   final data        = await ref.watch(resumenBackendProvider.future);
   final perfumesMap = await ref.watch(perfumesMapProvider.future);
+  return resumenStatsFromJson(data, perfumesMap, nowPeru());
+});
 
-  final hoy       = data['hoy']       as Map<String, dynamic>? ?? {};
+/// Mapea la respuesta de /estadisticas/resumen a [ResumenStats].
+/// [hoy] = fecha en Perú (inyectable para tests).
+ResumenStats resumenStatsFromJson(
+  Map<String, dynamic> data,
+  Map<String, dynamic> perfumesMap,
+  DateTime hoy,
+) {
+  final aFecha    = data['mes_pasado_a_fecha'] as Map<String, dynamic>?;
+  final porEnvio  = data['pendientes_por_envio'] as Map<String, dynamic>? ?? {};
+  final hoyData   = data['hoy']       as Map<String, dynamic>? ?? {};
   final mes       = data['mes']       as Map<String, dynamic>? ?? {};
   final mesPasado = data['mes_pasado'] as Map<String, dynamic>? ?? {};
   final pendientesData = data['pendientes'] as int? ?? 0;
 
-  final topRaw = data['top_perfumes'] as List<dynamic>? ?? [];
-  final masVendidos = topRaw.take(5).map((e) {
-    final map   = e as Map<String, dynamic>;
-    final id    = map['id_perfume']?.toString() ?? '';
-    final normId = double.tryParse(id)?.toInt().toString() ?? id;
-    final p     = perfumesMap[normId];
-    return TopPerfume(
-      nombre:     p?.nombre ?? 'Perfume #$id',
-      marca:      p?.marca  ?? '',
-      totalMl:    (map['total_ml'] as num?)?.toInt() ?? 0,
-      totalSoles: (map['total_soles'] as num?)?.toDouble() ?? 0,
-    );
-  }).toList();
+  final (decantsRaw, completosRaw) = _topPorTipoRaw(data);
+  final masVendidosDecants = decantsRaw.take(5)
+      .map((e) => _topPerfumeFromJson(e as Map<String, dynamic>, perfumesMap))
+      .toList();
+  final masVendidosCompletos = completosRaw.take(5)
+      .map((e) => _topPerfumeFromJson(e as Map<String, dynamic>, perfumesMap))
+      .toList();
 
-  final ventasHoy = (hoy['ventas'] as num?)?.toInt() ?? 0;
-  final totalHoy  = (hoy['total']  as num?)?.toDouble() ?? 0;
+  final ventasHoy = (hoyData['ventas'] as num?)?.toInt() ?? 0;
+  final totalHoy  = (hoyData['total']  as num?)?.toDouble() ?? 0;
   final ventasMes = (mes['ventas'] as num?)?.toInt() ?? 0;
   final totalMes  = (mes['total']  as num?)?.toDouble() ?? 0;
 
@@ -144,7 +191,7 @@ final resumenStatsProvider = FutureProvider<ResumenStats>((ref) async {
     ventasHoy:         ventasHoy,
     totalHoy:          totalHoy,
     ticketPromedioHoy: ventasHoy > 0 ? totalHoy / ventasHoy : 0,
-    mlHoy:             (hoy['ml'] as num?)?.toInt() ?? 0,
+    mlHoy:             (hoyData['ml'] as num?)?.toInt() ?? 0,
     ventasMes:         ventasMes,
     totalMes:          totalMes,
     ticketPromedioMes: ventasMes > 0 ? totalMes / ventasMes : 0,
@@ -152,9 +199,16 @@ final resumenStatsProvider = FutureProvider<ResumenStats>((ref) async {
     ventasMesPasado:   (mesPasado['ventas'] as num?)?.toInt() ?? 0,
     totalMesPasado:    (mesPasado['total']  as num?)?.toDouble() ?? 0,
     pendientesCount:   pendientesData,
-    masVendidos:       masVendidos,
+    masVendidosDecants:   masVendidosDecants,
+    masVendidosCompletos: masVendidosCompletos,
+    fecha:                DateTime(hoy.year, hoy.month, hoy.day),
+    totalMesPasadoAFecha:  (aFecha?['total']  as num?)?.toDouble(),
+    ventasMesPasadoAFecha: (aFecha?['ventas'] as num?)?.toInt(),
+    pendientesPorEnvio: {
+      for (final e in porEnvio.entries) e.key: (e.value as num?)?.toInt() ?? 0,
+    },
   );
-});
+}
 
 // ── Tamaños ───────────────────────────────────────────────────────────────────
 
@@ -163,58 +217,83 @@ class TamanioStat {
     required this.ml,
     required this.cantidad,
     required this.total,
-    required this.topPerfumes,
   });
-  final int                  ml;
-  final int                  cantidad;
-  final double               total;
-  final List<PerfumeDiaStat> topPerfumes;
+  final int    ml;
+  final int    cantidad;
+  final double total;
+}
+
+/// Mapea una lista cruda `{ml, cantidad, total}` del backend a [TamanioStat],
+/// ordenada por cantidad descendente.
+List<TamanioStat> tamaniosFromJson(List<dynamic> raw) {
+  return raw
+      .map((e) {
+        final m = e as Map<String, dynamic>;
+        return TamanioStat(
+          ml:       (m['ml']       as num?)?.toInt()    ?? 0,
+          cantidad: (m['cantidad'] as num?)?.toInt()    ?? 0,
+          total:    (m['total']    as num?)?.toDouble() ?? 0,
+        );
+      })
+      .toList()
+    ..sort((a, b) => b.cantidad.compareTo(a.cantidad));
 }
 
 // Pre-agregado por el backend sobre TODO el mes (sin tope de 500 filas).
 final tamaniosStatsProvider = FutureProvider<List<TamanioStat>>((ref) async {
   ref.keepAlive();
-  final data      = await ref.watch(resumenBackendProvider.future);
-  final tamaniosRaw = data['tamanios'] as List<dynamic>? ?? [];
+  final data = await ref.watch(resumenBackendProvider.future);
+  return tamaniosFromJson(data['tamanios'] as List<dynamic>? ?? []);
+});
 
-  return tamaniosRaw
+// ── Desglose genérico (tamaño / tipo de envío) — usado en HistoricoTab ────────
+
+class DesgloseItem {
+  const DesgloseItem({
+    required this.label,
+    required this.cantidad,
+    required this.total,
+  });
+  final String label;
+  final int    cantidad;
+  final double total;
+}
+
+List<DesgloseItem> tamaniosDesglose(List<dynamic> raw) {
+  return tamaniosFromJson(raw)
+      .map((t) => DesgloseItem(
+            label:    '${t.ml} ml',
+            cantidad: t.cantidad,
+            total:    t.total,
+          ))
+      .toList();
+}
+
+List<DesgloseItem> tiposEnvioDesglose(List<dynamic> raw) {
+  return raw
       .map((e) {
         final m = e as Map<String, dynamic>;
-        return TamanioStat(
-          ml:          (m['ml']       as num?)?.toInt()    ?? 0,
-          cantidad:    (m['cantidad'] as num?)?.toInt()    ?? 0,
-          total:       (m['total']    as num?)?.toDouble() ?? 0,
-          topPerfumes: const [],
+        return DesgloseItem(
+          label:    m['tipo'] as String? ?? '',
+          cantidad: (m['cantidad'] as num?)?.toInt()    ?? 0,
+          total:    (m['total']    as num?)?.toDouble() ?? 0,
         );
       })
       .toList()
     ..sort((a, b) => b.cantidad.compareTo(a.cantidad));
-});
+}
 
 // ── Semanal ───────────────────────────────────────────────────────────────────
-
-class PerfumeDiaStat {
-  const PerfumeDiaStat({
-    required this.nombre,
-    required this.totalMl,
-    required this.totalSoles,
-  });
-  final String nombre;
-  final int    totalMl;
-  final double totalSoles;
-}
 
 class DiaStat {
   const DiaStat({
     required this.fecha,
     required this.numOrdenes,
     required this.total,
-    required this.topPerfumes,
   });
-  final DateTime              fecha;
-  final int                   numOrdenes;
-  final double                total;
-  final List<PerfumeDiaStat>  topPerfumes;
+  final DateTime fecha;
+  final int      numOrdenes;
+  final double   total;
 }
 
 class SemanaStat {
@@ -223,10 +302,6 @@ class SemanaStat {
     required this.totalMl,
     required this.numOrdenes,
     required this.porDia,
-    required this.topNombre,
-    required this.topCantidad,
-    required this.topMl,
-    required this.topTotal,
     required this.inicio,
     required this.fin,
     required this.totalSemanaAnterior,
@@ -235,10 +310,6 @@ class SemanaStat {
   final int           totalMl;
   final int           numOrdenes;
   final List<DiaStat> porDia;
-  final String        topNombre;
-  final int           topCantidad;
-  final int           topMl;
-  final double        topTotal;
   final DateTime      inicio;
   final DateTime      fin;
   final double        totalSemanaAnterior;
@@ -246,6 +317,18 @@ class SemanaStat {
   double get variacionSemana => totalSemanaAnterior > 0
       ? (total - totalSemanaAnterior) / totalSemanaAnterior * 100
       : 0;
+
+  /// Índice en [porDia] del día con más ingresos; null si no hubo ventas.
+  int? get mejorDiaIdx {
+    int? idx;
+    for (var i = 0; i < porDia.length; i++) {
+      if (porDia[i].total > 0 &&
+          (idx == null || porDia[i].total > porDia[idx].total)) {
+        idx = i;
+      }
+    }
+    return idx;
+  }
 }
 
 final semanaStatsProvider = FutureProvider<SemanaStat>((ref) async {
@@ -254,19 +337,20 @@ final semanaStatsProvider = FutureProvider<SemanaStat>((ref) async {
   final semanalRaw = data['semanal'] as List<dynamic>? ?? [];
   final semAntTotal  = (data['semana_anterior_total'] as num?)?.toDouble() ?? 0;
 
-  // Derivar inicio/fin a partir de la primera fecha del backend o de hoy
-  final now    = DateTime.now();
-  final hoy    = DateTime(now.year, now.month, now.day);
-  final inicio = hoy.subtract(Duration(days: hoy.weekday - 1));
+  // Derivar inicio/fin a partir de hoy en Perú — mismo huso que usa el
+  // backend para agrupar 'semanal', así el label no desfasa con viajeros
+  // o celulares mal configurados (ver nota de nowPeru() arriba).
+  final hoy    = nowPeru();
+  final inicio = DateTime(hoy.year, hoy.month, hoy.day)
+      .subtract(Duration(days: hoy.weekday - 1));
   final fin    = inicio.add(const Duration(days: 6));
 
   final porDia = semanalRaw.map((e) {
     final map = e as Map<String, dynamic>;
     return DiaStat(
-      fecha:       DateTime.parse(map['fecha'] as String),
-      numOrdenes:  (map['ordenes'] as num?)?.toInt() ?? 0,
-      total:       (map['total']   as num?)?.toDouble() ?? 0,
-      topPerfumes: const [],  // backend no devuelve top por día
+      fecha:      DateTime.parse(map['fecha'] as String),
+      numOrdenes: (map['ordenes'] as num?)?.toInt() ?? 0,
+      total:      (map['total']   as num?)?.toDouble() ?? 0,
     );
   }).toList();
 
@@ -280,10 +364,6 @@ final semanaStatsProvider = FutureProvider<SemanaStat>((ref) async {
     totalMl:             totalMlSem,
     numOrdenes:          numOrdenes,
     porDia:              porDia,
-    topNombre:           '',   // sin datos per-perfume del backend esta semana
-    topCantidad:         0,
-    topMl:               0,
-    topTotal:            0,
     inicio:              inicio,
     fin:                 fin,
     totalSemanaAnterior: semAntTotal,
@@ -305,9 +385,17 @@ final mesesDisponiblesProvider = FutureProvider<List<String>>((ref) async {
 // ── Mapa de stats por mes ─────────────────────────────────────────────────────
 
 class MesStat {
-  const MesStat({required this.numOrdenes, required this.total});
+  const MesStat({
+    required this.numOrdenes,
+    required this.total,
+    this.label = '',
+  });
   final int    numOrdenes;
   final double total;
+  // "Nov 2026" — vacío si el backend no lo manda; la UI cae a la clave.
+  final String label;
+
+  double get ticketPromedio => numOrdenes > 0 ? total / numOrdenes : 0;
 }
 
 final mesStatsMapProvider = FutureProvider<Map<String, MesStat>>((ref) async {
@@ -320,6 +408,7 @@ final mesStatsMapProvider = FutureProvider<Map<String, MesStat>>((ref) async {
       (e as Map<String, dynamic>)['clave'] as String: MesStat(
         numOrdenes: (e['num_ordenes'] as num?)?.toInt() ?? 0,
         total:      (e['total'] as num?)?.toDouble() ?? 0,
+        label:      e['label'] as String? ?? '',
       ),
   };
 });
@@ -374,6 +463,36 @@ final ventasClienteProvider =
       ref.watch(ventasRepositoryProvider).getVentasCliente(celular),
 );
 
+// ── Histórico por perfume individual (usado en DetallePerfumeScreen) ─────────
+// Reusa /historico (ya cargado en el resto de estadísticas) — evita un
+// endpoint dedicado. `top_perfumes` ahí trae TODOS los perfumes vendidos
+// alguna vez (sin cap de n), así que sirve como índice completo por id.
+
+class PerfumeHistoricoStat {
+  const PerfumeHistoricoStat({required this.totalMl, required this.totalSoles});
+  final int    totalMl;
+  final double totalSoles;
+}
+
+final historicoPorPerfumeProvider =
+    FutureProvider<Map<String, PerfumeHistoricoStat>>((ref) async {
+  ref.keepAlive();
+  final data = await ref.watch(historicoBackendProvider.future);
+  final raw  = data['top_perfumes'] as List<dynamic>? ?? [];
+
+  final map = <String, PerfumeHistoricoStat>{};
+  for (final e in raw) {
+    final m     = e as Map<String, dynamic>;
+    final id    = m['id_perfume']?.toString() ?? '';
+    final normId = double.tryParse(id)?.toInt().toString() ?? id;
+    map[normId] = PerfumeHistoricoStat(
+      totalMl:    (m['total_ml']    as num?)?.toInt()    ?? 0,
+      totalSoles: (m['total_soles'] as num?)?.toDouble() ?? 0,
+    );
+  }
+  return map;
+});
+
 // ── Historial global (todo el tiempo) ─────────────────────────────────────────
 
 class MesStatHistorico {
@@ -383,14 +502,18 @@ class MesStatHistorico {
     required this.numOrdenes,
     required this.total,
     required this.totalMl,
-    this.topPerfumes = const [],
+    this.topDecants   = const [],
+    this.topCompletos = const [],
   });
   final String         clave;
   final String         label;
   final int            numOrdenes;
   final double         total;
   final int            totalMl;
-  final List<TopPerfume> topPerfumes;
+  final List<TopPerfume> topDecants;
+  final List<TopPerfume> topCompletos;
+
+  double get ticketPromedio => numOrdenes > 0 ? total / numOrdenes : 0;
 }
 
 class HistorialGlobalStats {
@@ -405,8 +528,6 @@ class HistorialGlobalStats {
     required this.promedioMensual,
     required this.porMes,
     required this.mejorMesClave,
-    required this.masVendidosHistorico,
-    required this.distritoRanking,
   });
   final int                    totalVentas;
   final double                 totalIngresos;
@@ -418,8 +539,6 @@ class HistorialGlobalStats {
   final double                 promedioMensual;
   final List<MesStatHistorico> porMes;
   final String?                mejorMesClave;
-  final List<TopPerfume>       masVendidosHistorico;
-  final List<DistritoStat>     distritoRanking;
 }
 
 TopPerfume _topPerfumeFromJson(Map<String, dynamic> e, Map<String, dynamic> perfumesMap) {
@@ -427,11 +546,25 @@ TopPerfume _topPerfumeFromJson(Map<String, dynamic> e, Map<String, dynamic> perf
   final normId = double.tryParse(id)?.toInt().toString() ?? id;
   final p      = perfumesMap[normId];
   return TopPerfume(
+    // Solo navegable si sigue en el catálogo (si no, el detalle daría 404).
+    idPerfume:  p != null ? normId : '',
     nombre:     p?.nombre ?? 'Perfume #$id',
     marca:      p?.marca  ?? '',
     totalMl:    (e['total_ml']    as num?)?.toInt()    ?? 0,
     totalSoles: (e['total_soles'] as num?)?.toDouble() ?? 0,
+    cantidad:   (e['cantidad']    as num?)?.toInt()    ?? 0,
   );
+}
+
+/// (top_decants, top_completos) de un bloque del backend (resumen o un mes).
+/// Backend previo a la separación solo trae 'top_perfumes' — se trata como
+/// decants para no dejar la sección vacía mientras no se redeploye.
+(List<dynamic>, List<dynamic>) _topPorTipoRaw(Map<String, dynamic> m) {
+  final decants = m['top_decants'] as List<dynamic>?;
+  if (decants == null) {
+    return (m['top_perfumes'] as List<dynamic>? ?? [], const []);
+  }
+  return (decants, m['top_completos'] as List<dynamic>? ?? []);
 }
 
 final historialGlobalProvider = FutureProvider<HistorialGlobalStats>((ref) async {
@@ -455,14 +588,17 @@ final historialGlobalProvider = FutureProvider<HistorialGlobalStats>((ref) async
   final porMesRaw = data['por_mes'] as List<dynamic>? ?? [];
   final porMes = porMesRaw.map((e) {
     final m = e as Map<String, dynamic>;
-    final topRaw = m['top_perfumes'] as List<dynamic>? ?? [];
+    final (decantsRaw, completosRaw) = _topPorTipoRaw(m);
     return MesStatHistorico(
       clave:       m['clave'] as String,
       label:       m['label'] as String,
       numOrdenes:  (m['num_ordenes'] as num?)?.toInt() ?? 0,
       total:       (m['total']      as num?)?.toDouble() ?? 0,
       totalMl:     (m['total_ml']   as num?)?.toInt() ?? 0,
-      topPerfumes: topRaw
+      topDecants: decantsRaw
+          .map((pe) => _topPerfumeFromJson(pe as Map<String, dynamic>, perfumesMap))
+          .toList(),
+      topCompletos: completosRaw
           .map((pe) => _topPerfumeFromJson(pe as Map<String, dynamic>, perfumesMap))
           .toList(),
     );
@@ -470,21 +606,6 @@ final historialGlobalProvider = FutureProvider<HistorialGlobalStats>((ref) async
 
   final mejorMesClave   = data['mejor_mes_clave']  as String?;
   final promedioMensual = (data['promedio_mensual'] as num?)?.toDouble() ?? 0;
-
-  final topPerfumesRaw = data['top_perfumes'] as List<dynamic>? ?? [];
-  final masVendidosHistorico = topPerfumesRaw
-      .map((e) => _topPerfumeFromJson(e as Map<String, dynamic>, perfumesMap))
-      .toList();
-
-  final distritosRaw = data['ranking_distritos'] as List<dynamic>? ?? [];
-  final distritoRanking = distritosRaw.map((e) {
-    final m = e as Map<String, dynamic>;
-    return DistritoStat(
-      nombre:     m['nombre'] as String,
-      pedidos:    (m['pedidos']     as num?)?.toInt()    ?? 0,
-      totalSoles: (m['total_soles'] as num?)?.toDouble() ?? 0,
-    );
-  }).toList();
 
   return HistorialGlobalStats(
     totalVentas:          totalVentas,
@@ -497,7 +618,128 @@ final historialGlobalProvider = FutureProvider<HistorialGlobalStats>((ref) async
     promedioMensual:      promedioMensual,
     porMes:               porMes,
     mejorMesClave:        mejorMesClave,
-    masVendidosHistorico: masVendidosHistorico,
-    distritoRanking:      distritoRanking,
   );
+});
+
+List<DistritoStat> _distritosFromJson(List<dynamic> raw) => raw.map((e) {
+      final m = e as Map<String, dynamic>;
+      return DistritoStat(
+        nombre:     m['nombre'] as String? ?? '',
+        pedidos:    (m['pedidos']     as num?)?.toInt()    ?? 0,
+        totalSoles: (m['total_soles'] as num?)?.toDouble() ?? 0,
+      );
+    }).toList();
+
+// ── Tendencias (Timeline / Comparar meses) ────────────────────────────────────
+
+/// 'YYYY-MM' de una fecha.
+String claveMes(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+
+/// Clave del mes calendario anterior ('2026-01' → '2025-12').
+String mesAnteriorClave(String clave) {
+  final p = clave.split('-');
+  return claveMes(DateTime(int.parse(p[0]), int.parse(p[1]) - 1));
+}
+
+/// % de cambio de [actual] respecto a [anterior]; null si no hay base.
+double? variacionPct(double actual, double anterior) =>
+    anterior == 0 ? null : (actual - anterior) / anterior * 100;
+
+/// Total estimado a fin de mes al ritmo actual. Null los días 1-2: con tan
+/// pocos días la extrapolación sale absurda.
+double? proyeccionMes(double totalAlDia, DateTime hoy) {
+  if (hoy.day < 3) return null;
+  final diasDelMes = DateTime(hoy.year, hoy.month + 1, 0).day;
+  return totalAlDia / hoy.day * diasDelMes;
+}
+
+// ── Detalle por período (Desglose + Top perfumes + Distritos) ─────────────────
+
+enum TopOrden { volumen, soles }
+
+/// Ordena una copia de [lista]. `volumen` = ml, o frascos si [completos].
+List<TopPerfume> ordenarTop(
+  List<TopPerfume> lista,
+  TopOrden orden, {
+  bool completos = false,
+}) {
+  num clave(TopPerfume p) => switch (orden) {
+        TopOrden.soles   => p.totalSoles,
+        TopOrden.volumen => completos ? p.cantidad : p.totalMl,
+      };
+  return [...lista]..sort((a, b) {
+      final c = clave(b).compareTo(clave(a));
+      if (c != 0) return c;
+      final s = b.totalSoles.compareTo(a.totalSoles);
+      return s != 0 ? s : a.nombre.compareTo(b.nombre);
+    });
+}
+
+class HistoricoPeriodo {
+  const HistoricoPeriodo({
+    required this.desgloseTamanio,
+    required this.desgloseEnvio,
+    required this.topDecants,
+    required this.topCompletos,
+    required this.topTodos,
+    required this.distritos,
+  });
+  final List<DesgloseItem> desgloseTamanio;
+  final List<DesgloseItem> desgloseEnvio;
+  final List<TopPerfume>   topDecants;
+  final List<TopPerfume>   topCompletos;
+  final List<TopPerfume>   topTodos;
+  final List<DistritoStat> distritos;
+}
+
+/// Arma el detalle de [periodo] ('todo' o 'YYYY-MM') desde el JSON de
+/// /historico. Un mes sin datos devuelve listas vacías.
+HistoricoPeriodo historicoPeriodoDesdeJson(
+  Map<String, dynamic> data,
+  String periodo,
+  Map<String, dynamic> perfumesMap,
+) {
+  final Map<String, dynamic> bloque;
+  if (periodo == 'todo') {
+    bloque = {
+      'tamanios':      data['tamanios_total'],
+      'tipos_envio':   data['tipos_envio_total'],
+      'top_perfumes':  data['top_perfumes'],
+      'distritos':     data['ranking_distritos'],
+      // Backend sin redeploy no manda *_total → _topPorTipoRaw cae a
+      // top_perfumes como decants.
+      if (data.containsKey('top_decants_total'))
+        'top_decants':   data['top_decants_total'],
+      if (data.containsKey('top_completos_total'))
+        'top_completos': data['top_completos_total'],
+    };
+  } else {
+    final porMes = (data['por_mes'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+    bloque = porMes.firstWhere(
+      (m) => m['clave'] == periodo,
+      orElse: () => const <String, dynamic>{},
+    );
+  }
+
+  List<TopPerfume> tops(List<dynamic> raw) => raw
+      .map((e) => _topPerfumeFromJson(e as Map<String, dynamic>, perfumesMap))
+      .toList();
+
+  final (decantsRaw, completosRaw) = _topPorTipoRaw(bloque);
+  return HistoricoPeriodo(
+    desgloseTamanio: tamaniosDesglose(bloque['tamanios'] as List<dynamic>? ?? []),
+    desgloseEnvio:   tiposEnvioDesglose(bloque['tipos_envio'] as List<dynamic>? ?? []),
+    topDecants:      tops(decantsRaw),
+    topCompletos:    tops(completosRaw),
+    topTodos:        tops(bloque['top_perfumes'] as List<dynamic>? ?? []),
+    distritos:       _distritosFromJson(bloque['distritos'] as List<dynamic>? ?? []),
+  );
+}
+
+final historicoPeriodoProvider =
+    FutureProvider.family<HistoricoPeriodo, String>((ref, periodo) async {
+  final data        = await ref.watch(historicoBackendProvider.future);
+  final perfumesMap = await ref.watch(perfumesMapProvider.future);
+  return historicoPeriodoDesdeJson(data, periodo, perfumesMap);
 });

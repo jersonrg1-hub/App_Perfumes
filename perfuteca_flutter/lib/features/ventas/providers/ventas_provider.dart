@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
+import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/venta.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // Permite que widgets hijos cambien el tab activo de VentasScreen
 final ventasTabProvider = StateProvider<int>((ref) => 0);
@@ -42,6 +44,17 @@ class HistorialState {
 class HistorialNotifier extends Notifier<HistorialState> {
   static const _pageSize = 100;
 
+  // Offset real ya consumido del servidor — distinto de state.ventas.length
+  // porque el dedup por filaSheet puede descartar filas, y si se pagina por
+  // el largo de la lista deduplicada el offset queda corrido para siempre.
+  int _offset = 0;
+
+  // Se incrementa en cada load(). loadMore() guarda el valor vigente al
+  // arrancar y descarta su resultado si cambió — evita que una página
+  // pedida antes de un refresh se aplique después sobre el estado ya
+  // reseteado, corrompiendo _offset y duplicando/perdiendo filas.
+  int _version = 0;
+
   @override
   HistorialState build() {
     Future.microtask(load);
@@ -51,30 +64,40 @@ class HistorialNotifier extends Notifier<HistorialState> {
   VentasRepository get _repo => ref.read(ventasRepositoryProvider);
 
   Future<void> load() async {
+    final version = ++_version;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final page = await _repo.getVentas(
         limit: _pageSize, offset: 0, bypassCache: true,
       );
+      if (version != _version) return;
+      _offset = page.items.length;
       state = HistorialState(ventas: page.items, hasMore: page.hasMore);
     } catch (e) {
+      if (version != _version) return;
       state = state.copyWith(isLoading: false, error: e);
     }
   }
 
   Future<void> loadMore() async {
     if (!state.hasMore || state.isLoadingMore || state.isLoading) return;
+    final version = _version;
     state = state.copyWith(isLoadingMore: true);
     try {
       final page = await _repo.getVentas(
-        limit: _pageSize, offset: state.ventas.length, bypassCache: true,
+        limit: _pageSize, offset: _offset, bypassCache: true,
       );
+      if (version != _version) return;
+      _offset += page.items.length;
+      final filasExistentes = state.ventas.map((v) => v.filaSheet).toSet();
+      final nuevos = page.items.where((v) => !filasExistentes.contains(v.filaSheet));
       state = state.copyWith(
-        ventas:        [...state.ventas, ...page.items],
+        ventas:        [...state.ventas, ...nuevos],
         hasMore:       page.hasMore,
         isLoadingMore: false,
       );
     } catch (e) {
+      if (version != _version) return;
       state = state.copyWith(isLoadingMore: false, error: e);
     }
   }
@@ -90,6 +113,165 @@ final historialProvider =
 final pendientesProvider = FutureProvider<List<VentaResponse>>((ref) {
   return ref.watch(ventasRepositoryProvider).getPendientes();
 });
+
+// ── Ventas por agradecer ──────────────────────────────────────────────────────
+
+final porAgradecerProvider = FutureProvider<List<VentaResponse>>((ref) {
+  return ref.watch(ventasRepositoryProvider).getPorAgradecer();
+});
+
+/// IDs de órdenes ocultadas optimistamente en "Agradecer" (enviadas/omitidas)
+/// antes de que el API confirme. Público porque también lo lee el badge de
+/// la pestaña en ventas_screen.
+final agradecimientoRemovidosProvider =
+    StateProvider<Set<String>>((ref) => const {});
+
+class AgradecimientoNotifier extends Notifier<void> {
+  @override
+  void build() {}
+
+  /// Retorna true si el API confirmó. No invalida porAgradecerProvider: la
+  /// tarjeta ya se ocultó vía agradecimientoRemovidosProvider, refetchear
+  /// solo agregaría un parpadeo.
+  Future<bool> marcar({
+    required String idVenta,
+    required String valor,
+    required List<int> filasSheet,
+  }) async {
+    try {
+      await ref.read(ventasRepositoryProvider).marcarAgradecimiento(
+            idVenta: idVenta,
+            valor: valor,
+            filasSheet: filasSheet,
+          );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Marca varias órdenes con [valor]. Secuencial a propósito: cada PUT
+  /// escribe en Sheets y el backend corre con 1 worker — en paralelo solo
+  /// arriesga rate limit. Retorna los idCompra que fallaron.
+  Future<List<String>> marcarVarias({
+    required List<OrdenAgrupada> ordenes,
+    required String valor,
+  }) async {
+    final fallidas = <String>[];
+    for (final o in ordenes) {
+      final ok =
+          await marcar(idVenta: o.idCompra, valor: valor, filasSheet: o.filas);
+      if (!ok) fallidas.add(o.idCompra);
+    }
+    return fallidas;
+  }
+}
+
+final agradecimientoProvider =
+    NotifierProvider<AgradecimientoNotifier, void>(AgradecimientoNotifier.new);
+
+/// IDs de órdenes removidas optimísticamente (Entregado/Anulado) antes de
+/// que el API confirme. Se limpia al refrescar.
+final pendientesRemovidosProvider =
+    StateProvider<Set<String>>((ref) => const {});
+
+/// Grupo de envío para separar pendientes. [otros] cubre órdenes sin tipo de
+/// envío o con un valor distinto a Shalom/Motorizado, así ninguna se pierde.
+enum GrupoEnvio {
+  motorizado('Motorizado'),
+  shalom('Shalom'),
+  otros('Otros');
+
+  const GrupoEnvio(this.label);
+  final String label;
+
+  static GrupoEnvio de(String? tipoEnvio) {
+    final t = (tipoEnvio ?? '').trim().toLowerCase();
+    if (t.contains('shalom')) return GrupoEnvio.shalom;
+    if (t.contains('motor')) return GrupoEnvio.motorizado;
+    return GrupoEnvio.otros;
+  }
+}
+
+/// Pendientes ya agrupados por orden y separados por tipo de envío.
+class PendientesAgrupados {
+  const PendientesAgrupados(this.porGrupo);
+  final Map<GrupoEnvio, List<OrdenAgrupada>> porGrupo;
+
+  bool get vacio => porGrupo.values.every((l) => l.isEmpty);
+
+  /// Motorizado y Shalom siempre; "Otros" solo si tiene órdenes.
+  List<GrupoEnvio> get grupos => [
+        GrupoEnvio.motorizado,
+        GrupoEnvio.shalom,
+        if (porGrupo[GrupoEnvio.otros]!.isNotEmpty) GrupoEnvio.otros,
+      ];
+
+  List<OrdenAgrupada> de(GrupoEnvio g) => porGrupo[g]!;
+
+  /// Grupo a mostrar: el que eligió la usuaria si sigue disponible; si nunca
+  /// eligió (o "Otros" desapareció), el primero que tenga órdenes.
+  GrupoEnvio activo(GrupoEnvio? elegido) {
+    final disponibles = grupos;
+    if (elegido != null && disponibles.contains(elegido)) return elegido;
+    return disponibles.firstWhere(
+      (g) => porGrupo[g]!.isNotEmpty,
+      orElse: () => GrupoEnvio.motorizado,
+    );
+  }
+}
+
+/// Mantiene loading/error de [pendientesProvider]; agrupa, excluye las
+/// removidas optimísticamente y ordena de más antigua a más nueva.
+final pendientesAgrupadosProvider =
+    Provider<AsyncValue<PendientesAgrupados>>((ref) {
+  final removidos = ref.watch(pendientesRemovidosProvider);
+  return ref.watch(pendientesProvider).whenData((ventas) {
+    final porGrupo = {for (final g in GrupoEnvio.values) g: <OrdenAgrupada>[]};
+    final ordenes = agruparOrdenes(ventas)
+        .where((o) => !removidos.contains(o.idCompra))
+        .toList()
+      ..sort((a, b) => (a.fecha ?? '').compareTo(b.fecha ?? ''));
+    for (final o in ordenes) {
+      porGrupo[GrupoEnvio.de(o.tipoEnvio)]!.add(o);
+    }
+    return PendientesAgrupados(porGrupo);
+  });
+});
+
+/// Último grupo elegido en Pendientes, guardado en SharedPreferences para
+/// que se mantenga al salir de la pantalla o cerrar la app. null = nunca
+/// eligió (se usa el primer grupo con órdenes).
+class GrupoEnvioElegidoNotifier extends Notifier<GrupoEnvio?> {
+  static const _key = 'pendientes_grupo_envio';
+  bool _elegidoEnSesion = false;
+
+  @override
+  GrupoEnvio? build() {
+    _cargar();
+    return null;
+  }
+
+  Future<void> _cargar() async {
+    final prefs = await SharedPreferences.getInstance();
+    final guardado = prefs.getString(_key);
+    // Si la usuaria ya tocó el selector mientras cargaba, gana su elección.
+    if (_elegidoEnSesion || guardado == null) return;
+    final g = GrupoEnvio.values.where((g) => g.name == guardado).firstOrNull;
+    if (g != null) state = g;
+  }
+
+  Future<void> elegir(GrupoEnvio g) async {
+    _elegidoEnSesion = true;
+    state = g;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, g.name);
+  }
+}
+
+final grupoEnvioElegidoProvider =
+    NotifierProvider<GrupoEnvioElegidoNotifier, GrupoEnvio?>(
+        GrupoEnvioElegidoNotifier.new);
 
 // ── Actualizar estado de venta ────────────────────────────────────────────────
 
@@ -111,9 +293,10 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
       );
       // Invalida cache para refrescar listas
       ref.invalidate(pendientesProvider);
+      ref.invalidate(porAgradecerProvider);
       ref.invalidate(historialProvider);
       ref.invalidate(resumenBackendProvider);
-      ref.invalidate(ventasParaStatsProvider);
+      ref.invalidate(ventasDelDiaProvider);
       state = const AsyncData(null);
       return true;
     } catch (e) {
@@ -125,3 +308,65 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
 
 final estadoVentaProvider =
     AsyncNotifierProvider<EstadoVentaNotifier, void>(EstadoVentaNotifier.new);
+
+// ── Cambio de estado diferido (Entregado/Anulado con Deshacer) ───────────────
+
+/// Entregado/Anulado sin diálogo: la orden se oculta al instante y el API se
+/// llama recién en [confirmar], cuando se cierra el snackbar de "Deshacer".
+/// Diferir (en vez de marcar y luego revertir a "Pendiente" como en
+/// Agradecer) evita depender de que el backend sepa des-anular una orden:
+/// deshacer nunca toca el API.
+class CambioEstadoDiferidoNotifier extends Notifier<void> {
+  final Map<String, ({String estado, List<int> filas})> _enEspera = {};
+
+  @override
+  void build() {}
+
+  /// IDs ocultos por un cambio aún no confirmado (o en vuelo) — un
+  /// pull-to-refresh debe mantenerlos ocultos al limpiar los removidos.
+  Set<String> get enEspera => _enEspera.keys.toSet();
+
+  /// false si la orden ya tiene un cambio en espera (doble tap).
+  bool programar(OrdenAgrupada orden, String nuevoEstado) {
+    if (_enEspera.containsKey(orden.idCompra)) return false;
+    _enEspera[orden.idCompra] = (estado: nuevoEstado, filas: orden.filas);
+    ref
+        .read(pendientesRemovidosProvider.notifier)
+        .update((s) => {...s, orden.idCompra});
+    return true;
+  }
+
+  void deshacer(String idCompra) {
+    if (_enEspera.remove(idCompra) == null) return;
+    ref
+        .read(pendientesRemovidosProvider.notifier)
+        .update((s) => {...s}..remove(idCompra));
+  }
+
+  /// Envía el cambio al API. Si falla, la orden reaparece con datos frescos
+  /// del servidor (otro cambio pudo haberla resuelto). true si no había nada
+  /// en espera (ya deshecha).
+  Future<bool> confirmar(String idCompra) async {
+    final p = _enEspera[idCompra];
+    if (p == null) return true;
+    final ok = await ref.read(estadoVentaProvider.notifier).actualizar(
+          idVenta: idCompra,
+          nuevoEstado: p.estado,
+          filasSheet: p.filas,
+        );
+    // Se quita recién al terminar: mientras el API está en vuelo un refresh
+    // no debe revivir la tarjeta.
+    _enEspera.remove(idCompra);
+    if (!ok) {
+      ref
+          .read(pendientesRemovidosProvider.notifier)
+          .update((s) => {...s}..remove(idCompra));
+      ref.invalidate(pendientesProvider);
+    }
+    return ok;
+  }
+}
+
+final cambioEstadoDiferidoProvider =
+    NotifierProvider<CambioEstadoDiferidoNotifier, void>(
+        CambioEstadoDiferidoNotifier.new);

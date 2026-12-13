@@ -72,6 +72,68 @@ abstract class AppTextStyles {
     letterSpacing: 0.5,
   );
 
+  /// Número destacado de una tarjeta de métrica (contadores).
+  static const metricValue = TextStyle(
+    fontSize:   20,
+    fontWeight: FontWeight.w800,
+    color:      AppColors.textPrimary,
+  );
+
+  /// Número principal de un resumen (monto del día).
+  static const metricValueLg = TextStyle(
+    fontSize:   26,
+    fontWeight: FontWeight.w800,
+    color:      AppColors.primaryDark,
+  );
+
+  /// Número protagonista de una hero card (total del mes).
+  static const metricHero = TextStyle(
+    fontSize:      30,
+    fontWeight:    FontWeight.w800,
+    color:         AppColors.textPrimary,
+    letterSpacing: -0.8,
+    height:        1.0,
+  );
+
+  /// Número secundario en filas de métricas (ventas, ticket).
+  static const metricValueSm = TextStyle(
+    fontSize:   17,
+    fontWeight: FontWeight.w800,
+    color:      AppColors.textPrimary,
+    height:     1.1,
+  );
+
+  /// Etiqueta en mayúsculas sobre una card (ej. "DICIEMBRE 2026").
+  static const eyebrow = TextStyle(
+    fontSize:      11,
+    fontWeight:    FontWeight.w700,
+    color:         AppColors.primary,
+    letterSpacing: 1.4,
+  );
+
+  /// Título de sección dentro de un tab.
+  static const sectionLabel = TextStyle(
+    fontSize:      12,
+    fontWeight:    FontWeight.w700,
+    color:         AppColors.textMuted,
+    letterSpacing: 0.8,
+    height:        1.4,
+  );
+
+  /// Texto auxiliar pequeño (pistas, sub-métricas).
+  static const caption = TextStyle(
+    fontSize: 11,
+    color:    AppColors.textMuted,
+    height:   1.4,
+  );
+
+  /// Texto mínimo (etiquetas de ejes, porcentajes).
+  static const micro = TextStyle(
+    fontSize: 10,
+    color:    AppColors.textMuted,
+    height:   1.3,
+  );
+
   static const button = TextStyle(
     fontSize:      14,
     fontWeight:    FontWeight.w600,

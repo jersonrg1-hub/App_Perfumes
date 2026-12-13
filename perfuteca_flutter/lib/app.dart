@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:perfuteca/features/busqueda/screens/busqueda_screen.dart';
@@ -120,10 +121,41 @@ class _Shell extends ConsumerStatefulWidget {
   ConsumerState<_Shell> createState() => _ShellState();
 }
 
-class _ShellState extends ConsumerState<_Shell> {
+class _ShellState extends ConsumerState<_Shell> with WidgetsBindingObserver {
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Bug Android (edge-to-edge, One UI): si la app pasa a segundo plano con el
+  // teclado abierto (ej. ir a WhatsApp a copiar datos del cliente), el sistema
+  // cierra el teclado pero Flutter no recibe el nuevo inset → viewInsets.bottom
+  // queda con la altura vieja y el Scaffold deja un hueco en blanco donde
+  // estaba el teclado. Quitar el foco ANTES de salir cierra el teclado
+  // mientras la ventana sigue visible, así Flutter sí recibe inset = 0.
+  // El texto escrito no se pierde (los controllers no se tocan).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        FocusManager.instance.primaryFocus?.unfocus();
+      case AppLifecycleState.resumed:
+        // Red de seguridad: al volver ningún campo tiene foco (se quitó al
+        // salir); pedir al sistema que oculte el IME fuerza a Android a
+        // reenviar los insets por si el hueco quedó igual.
+        SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Pre-calienta los providers clave al abrir la app, sin esperar a que el
     // usuario toque cada tab. Así la caché (o la red) empieza a trabajar de
     // inmediato en segundo plano.

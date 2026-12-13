@@ -1,40 +1,35 @@
 """
 backend/api/routes/estadisticas.py — Métricas pre-agregadas para el dashboard Flutter.
-Un solo endpoint reemplaza el fetch de 500 ventas crudas desde el cliente.
-TTL cache 5 min en memoria — stats no necesitan ser real-time.
+Agrega en el back en vez de mandar las ventas crudas al cliente.
+Cachés (TTL 5 min) en dependencies.py: cache_resumen / cache_clientes /
+cache_historico, invalidados juntos con invalidar_derivados_ventas().
 """
-import threading
-import time
 from datetime import date, timedelta
 from typing import Optional, List
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
-from backend.api.dependencies import get_repo, get_ventas_cached, verify_api_key, paginate
+from backend.api.dependencies import (
+    get_repo, get_ventas_cached, verify_api_key, paginate, cargar_o_503,
+    cache_resumen, cache_clientes, cache_historico,
+)
 from backend.repositories.sheets_repository import SheetsRepository
 from backend.core.config import es_decant, hoy_peru  # hoy_peru retorna date directamente
 
 router = APIRouter(dependencies=[Depends(verify_api_key)])
 
-_cache_stats: Optional[dict] = None
-_cache_ts: float = 0.0
-_STATS_TTL = 300.0  # seconds
-_stats_lock = threading.Lock()
-# Sube en cada invalidación. /resumen y /historico calculan FUERA del lock
-# (no bloquear lecturas en caché mientras se agrega); si una venta invalida
-# durante ese cálculo, el resultado ya es viejo y no debe guardarse — sin
-# esto quedaba servido como fresco hasta 5 min.
-_stats_gen: int = 0
+# Estados que cuentan como venta en TODAS las métricas (resumen, clientes,
+# histórico). fetch_sales ya excluye "Anulado"; filtrar por la lista
+# explícita deja fuera también filas con Estado vacío o mal escrito a mano,
+# igual en los tres endpoints.
+ESTADOS_VALIDOS = ("Entregado", "Pendiente")
 
 
-def _invalidar_cache_stats() -> None:
-    global _cache_stats, _cache_ts, _stats_gen
-    with _stats_lock:
-        _cache_stats = None
-        _cache_ts = 0.0
-        _stats_gen += 1
-    _invalidar_cache_historico()
+def _ventas_validas(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty or "Estado" not in df.columns:
+        return df.iloc[0:0]
+    return df[df["Estado"].isin(ESTADOS_VALIDOS)]
 
 
 def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
@@ -44,7 +39,7 @@ def _compute_resumen(df: pd.DataFrame, pendientes_count: int) -> dict:
     df = df.copy()
     df["_fecha"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.date
 
-    entregadas = df[df["Estado"].isin(["Entregado", "Pendiente"])]
+    entregadas = _ventas_validas(df)
 
     hoy: date = hoy_peru()  # retorna date, sin .date()
 
@@ -191,55 +186,31 @@ def get_resumen(repo: SheetsRepository = Depends(get_repo)):
     Devuelve métricas pre-computadas: hoy, mes, semana, tamaños, top perfumes.
     Cache interno 5 min — invalida automáticamente al registrar una venta.
     """
-    global _cache_stats, _cache_ts
-    now = time.monotonic()
-    with _stats_lock:
-        if _cache_stats is not None and (now - _cache_ts) < _STATS_TTL:
-            return _cache_stats
-        gen = _stats_gen
+    def _calcular() -> dict:
+        df = cargar_o_503(get_ventas_cached, repo, "las ventas")
+        # Pendientes count — unique orders, not items
+        pendientes_count = 0
+        if not df.empty and "Estado" in df.columns:
+            pend_df = df[df["Estado"] == "Pendiente"]
+            if "ID_Compra" in pend_df.columns:
+                pendientes_count = int(pend_df["ID_Compra"].nunique())
+            else:
+                pendientes_count = len(pend_df)
 
-    try:
-        df = get_ventas_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
+        result = _compute_resumen(df, pendientes_count)
+        result["pendientes_por_envio"] = _pendientes_por_envio(df)
+        return result
 
-    # Pendientes count — unique orders, not items
-    pendientes_count = 0
-    if not df.empty and "Estado" in df.columns:
-        pend_df = df[df["Estado"] == "Pendiente"]
-        if "ID_Compra" in pend_df.columns:
-            pendientes_count = int(pend_df["ID_Compra"].nunique())
-        else:
-            pendientes_count = len(pend_df)
-
-    result = _compute_resumen(df, pendientes_count)
-    result["pendientes_por_envio"] = _pendientes_por_envio(df)
-    with _stats_lock:
-        if gen == _stats_gen:
-            _cache_stats = result
-            _cache_ts = time.monotonic()
-    return result
+    return cache_resumen.obtener(_calcular)
 
 
-# ── Cache separado para clientes ─────────────────────────────────────────────
-
-_cache_clientes: Optional[List[dict]] = None
-_cache_clientes_ts: float = 0.0
-_clientes_lock = threading.Lock()
-
-
-def _invalidar_cache_clientes() -> None:
-    global _cache_clientes, _cache_clientes_ts
-    with _clientes_lock:
-        _cache_clientes = None
-        _cache_clientes_ts = 0.0
-
+# ── Clientes ─────────────────────────────────────────────────────────────────
 
 def _compute_clientes(df: pd.DataFrame) -> List[dict]:
     if df.empty:
         return []
 
-    no_anuladas = df[df["Estado"].isin(["Entregado", "Pendiente"])]
+    no_anuladas = _ventas_validas(df)
     # Pre-agrupar no_anuladas por celular una sola vez — evita O(n_clientes × n_ventas)
     ent_por_cel = {cel: g for cel, g in no_anuladas.groupby("Celular")} if not no_anuladas.empty else {}
 
@@ -291,17 +262,9 @@ def get_clientes(
     Sin historial de ventas por item — ese detalle lo maneja Flutter con ventasParaStatsProvider.
     Cache 5 min compartido con /resumen — se invalida al registrar venta.
     """
-    global _cache_clientes, _cache_clientes_ts
-    now = time.monotonic()
-    with _clientes_lock:
-        if _cache_clientes is None or (now - _cache_clientes_ts) >= _STATS_TTL:
-            try:
-                df = get_ventas_cached(repo)
-            except Exception as e:
-                raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
-            _cache_clientes    = _compute_clientes(df)
-            _cache_clientes_ts = time.monotonic()
-        cached = _cache_clientes
+    cached = cache_clientes.obtener(
+        lambda: _compute_clientes(cargar_o_503(get_ventas_cached, repo, "las ventas"))
+    )
 
     resultado = cached
     if q:
@@ -314,15 +277,10 @@ def get_clientes(
     return paginate(resultado, limit, offset)
 
 
-# ── Cache separado para histórico ────────────────────────────────────────────
+# ── Histórico ────────────────────────────────────────────────────────────────
 # Reemplaza ventasParaStatsProvider (getVentas(limit:500)) para historialGlobalProvider,
 # mesesDisponiblesProvider y mesStatsMapProvider en Flutter. Agrega sobre el DataFrame
 # completo de ventas — escala con 10k-100k registros, a diferencia del tope de 500.
-
-_cache_historico:    Optional[dict] = None
-_cache_historico_ts: float = 0.0
-_historico_lock = threading.Lock()
-_historico_gen: int = 0  # mismo esquema que _stats_gen
 
 _MESES_CORTOS = ["", "Ene", "Feb", "Mar", "Abr", "May", "Jun",
                  "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
@@ -331,14 +289,6 @@ _DISTRITO_ACENTOS = str.maketrans(
     "áàäâãéèëêíìïîóòöôõúùüûÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛñÑ",
     "aaaaaeeeeiiiiooooouuuuAAAAAEEEEIIIIOOOOOUUUUnn",
 )
-
-
-def _invalidar_cache_historico() -> None:
-    global _cache_historico, _cache_historico_ts, _historico_gen
-    with _historico_lock:
-        _cache_historico = None
-        _cache_historico_ts = 0.0
-        _historico_gen += 1
 
 
 def _normalizar_distrito(s: str) -> str:
@@ -481,7 +431,7 @@ def _compute_historico(df: pd.DataFrame) -> dict:
     if df.empty:
         return _empty_historico()
 
-    entregadas = df[df["Estado"] != "Anulado"].copy()
+    entregadas = _ventas_validas(df).copy()
     if entregadas.empty:
         return _empty_historico()
 
@@ -539,21 +489,6 @@ def get_historico(repo: SheetsRepository = Depends(get_repo)):
     escala con 10k-100k registros. Cache interno 5 min, invalida junto con /resumen
     al registrar/actualizar una venta.
     """
-    global _cache_historico, _cache_historico_ts
-    now = time.monotonic()
-    with _historico_lock:
-        if _cache_historico is not None and (now - _cache_historico_ts) < _STATS_TTL:
-            return _cache_historico
-        gen = _historico_gen
-
-    try:
-        df = get_ventas_cached(repo)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Error al cargar ventas: {e}")
-
-    result = _compute_historico(df)
-    with _historico_lock:
-        if gen == _historico_gen:
-            _cache_historico    = result
-            _cache_historico_ts = time.monotonic()
-    return result
+    return cache_historico.obtener(
+        lambda: _compute_historico(cargar_o_503(get_ventas_cached, repo, "las ventas"))
+    )

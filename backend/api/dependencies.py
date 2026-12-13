@@ -21,6 +21,7 @@ import math
 import os
 import re
 import threading
+import time
 import unicodedata
 from datetime import datetime
 from functools import lru_cache
@@ -209,6 +210,85 @@ def get_cotizaciones_cached(repo: SheetsRepository) -> pd.DataFrame:
             _cache_cotizaciones[_K] = df
             logger.debug("Cache cotizaciones recargado desde Sheets")
             return df
+
+
+class CacheDerivado:
+    """
+    Resultado calculado a partir de las ventas (stats), con TTL e
+    invalidación segura ante cálculos concurrentes.
+
+    `obtener(calcular)` calcula FUERA del lock — una agregación lenta no
+    bloquea a quien solo invalida — y guarda el resultado solo si nadie
+    invalidó mientras tanto (contador de generación). Sin eso, un cálculo
+    hecho con ventas viejas podía quedar servido como fresco hasta el TTL.
+    """
+
+    def __init__(self, ttl: float):
+        self._ttl = ttl
+        self._lock = threading.Lock()
+        self._valor = None
+        self._ts = 0.0
+        self._gen = 0
+
+    def obtener(self, calcular):
+        with self._lock:
+            if self._valor is not None and (time.monotonic() - self._ts) < self._ttl:
+                return self._valor
+            gen = self._gen
+        valor = calcular()
+        with self._lock:
+            if gen == self._gen:
+                self._valor = valor
+                self._ts = time.monotonic()
+        return valor
+
+    def invalidar(self) -> None:
+        with self._lock:
+            self._valor = None
+            self._ts = 0.0
+            self._gen += 1
+
+    @property
+    def valor(self):
+        """Valor guardado (None si vacío/invalidado) — para tests y diagnóstico."""
+        with self._lock:
+            return self._valor
+
+
+_STATS_TTL = 300.0  # 5 min
+cache_resumen   = CacheDerivado(_STATS_TTL)
+cache_clientes  = CacheDerivado(_STATS_TTL)
+cache_historico = CacheDerivado(_STATS_TTL)
+
+
+def invalidar_derivados_ventas() -> None:
+    """Llamar tras cualquier cambio en ventas que afecte métricas
+    (registrar, cambiar Estado). Agradecido no afecta stats."""
+    cache_resumen.invalidar()
+    cache_clientes.invalidar()
+    cache_historico.invalidar()
+    logger.debug("Caches de estadisticas invalidados")
+
+
+def cargar_o_503(cargar, repo: SheetsRepository, recurso: str):
+    """
+    Ejecuta cargar(repo) (get_*_cached) y traduce cualquier fallo de Sheets
+    a 503. El detalle técnico va al log, no al cliente.
+    """
+    try:
+        return cargar(repo)
+    except Exception as e:
+        logger.error("Error al cargar %s: %s: %s", recurso, type(e).__name__, e)
+        raise HTTPException(
+            status_code=503,
+            detail=f"No se pudo cargar {recurso}. Intenta nuevamente.",
+        )
+
+
+def error_interno(mensaje: str, e: Exception) -> HTTPException:
+    """500 con mensaje para el usuario; el detalle técnico solo va al log."""
+    logger.error("%s: %s: %s", mensaje, type(e).__name__, e)
+    return HTTPException(status_code=500, detail=mensaje)
 
 
 def paginate(data: list, limit: int, offset: int) -> dict:

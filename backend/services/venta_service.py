@@ -1,8 +1,7 @@
 """
 backend/services/venta_service.py — Lógica pura de negocio para ventas.
 
-Sin imports de Streamlit ni de Google Sheets. Todas las funciones son puras:
-reciben datos, retornan resultados, no modifican estado global.
+Funciones puras sin I/O: reciben datos, retornan resultados.
 """
 import pandas as pd
 
@@ -34,17 +33,3 @@ def filtrar_catalogo(
         result = result[mask]
     return result
 
-
-def precio_catalogo(perfume_row, ml: str) -> float | None:
-    """
-    Retorna el precio de catálogo para un tamaño, o None si no está configurado.
-    Trata como "no configurado" los valores 0, "" y None.
-    """
-    col = f"Precio_{ml}ml"
-    val = perfume_row.get(col)
-    if val in (0, "", None):
-        return None
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return None

@@ -13,6 +13,7 @@ Modelo de paginación:
   Todos los endpoints de lista devuelven Paginated[T] con metadata.
   Flutter puede implementar infinite scroll con has_more + offset.
 """
+from datetime import date
 from typing import Annotated, Generic, Optional, TypeVar
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -197,9 +198,20 @@ class VentaRequest(BaseModel):
     direccion: str = Field(..., min_length=1)
     distrito: Optional[str] = None
     tipo_envio: str = Field(..., description="Shalom | Motorizado")
-    fecha: str = Field(..., description="Fecha ISO: YYYY-MM-DD")
+    fecha: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$", description="Fecha ISO: YYYY-MM-DD")
     items: list[ItemCestaAPI] = Field(..., min_length=1)
     alias: Optional[str] = None
+
+    @field_validator("fecha")
+    @classmethod
+    def _fecha_iso(cls, v: str) -> str:
+        # Se mantiene str (va tal cual a la fila de Sheets), pero solo si es
+        # una fecha real YYYY-MM-DD — basura acá rompía el parseo de Fecha
+        # en stats/histórico sin aviso.
+        # pattern ya exige la forma; esto rechaza fechas imposibles (2026-13-01).
+        date.fromisoformat(v)
+        return v
+
     id_cotizacion: Optional[str] = Field(
         None, description="Si la venta proviene de convertir una cotización, "
         "su ID — el back rechaza duplicados si esa cotización ya está 'Aceptada'"

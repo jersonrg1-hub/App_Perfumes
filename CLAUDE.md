@@ -7,20 +7,16 @@ FastAPI + Google Sheets (`gspread`). Frontend Flutter en `../perfuteca_flutter/`
 ```
 pythonProject/
 ├── backend/
-│   ├── core/config.py              # Constantes, TZ Peru, helpers de formato
-│   ├── models/                     # solo __init__.py (TypedDicts migrados a Pydantic)
+│   ├── core/config.py              # Constantes, TZ Peru (zoneinfo), es_decant, fmt_precio
 │   ├── repositories/
 │   │   └── sheets_repository.py   # SheetsRepository — toda la lógica gspread
 │   ├── services/
-│   │   ├── venta_service.py        # filtrar_catalogo, precio_catalogo
-│   │   ├── costos_service.py       # MERMA_PCT, calcular_costo_ventas_df
-│   │   ├── whatsapp_service.py     # generar_url_whatsapp()
-│   │   └── pdf_service.py          # exportar_pdf_ventas_*()
-│   ├── utils/
-│   │   └── formatters.py           # construir_catalogo_dict, nombre_por_id
+│   │   ├── venta_service.py        # filtrar_catalogo
+│   │   ├── cotizacion_service.py   # descuentos, total, items_txt de cotizaciones
+│   │   └── costos_service.py       # MERMA_PCT
 │   └── api/
 │       ├── main.py                 # FastAPI app, CORS, GZip, logging, lifespan
-│       ├── dependencies.py         # Singleton repo, TTLCache x3, auth X-API-Key, df_to_json
+│       ├── dependencies.py         # Singleton repo, cachés, auth X-API-Key, cargar_o_503, df_to_json
 │       ├── models.py               # Pydantic: VentaRequest, CotizacionRequest, etc.
 │       └── routes/
 │           ├── catalogo.py         # GET /api/v1/catalogo/* PÚBLICO; POST /invalidar y PUT /{id}/stock X-API-Key
@@ -35,7 +31,7 @@ pythonProject/
 
 ## Regla fundamental
 
-`backend/` Python puro — sin `streamlit`/`st.*`. Todo importable desde FastAPI.
+`backend/` Python puro — todo importable desde FastAPI. La lógica gspread vive solo en `SheetsRepository`; el caching solo en `dependencies.py`.
 
 ## Google Sheets
 
@@ -45,7 +41,10 @@ Spreadsheet: **"PERFUMES PYTHON"**
 |---|---|
 | `Catalogo` | `Marca`, `Nombre`, `ID_Perfume`, `Precio_2ml`, `Precio_5ml`, `Precio_10ml`, `Stock_ml` |
 | `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado`, `alias`, `Agradecido` |
-| `Cotizaciones` | `ID_Cotizacion`, `Fecha`, `Celular`, `Items`, `Total`, `Estado` |
+| `Cotizaciones` | `ID_Cotizacion`, `Fecha`, `Celular`, `Items`, `Total`, `Estado`, `alias` |
+| `Precios_Completos` | `ID_Perfume`, `Ml`, `Precio` (frascos completos; filas sin `ID_Perfume` se descartan) |
+
+Decants = ml en `ML_OPCIONES` (2/5/10, ver `es_decant`): descuentan `Stock_ml`. Completos (cualquier otro ml) no tocan stock.
 
 ## Auth API
 
@@ -74,7 +73,7 @@ ML_OPCIONES          = [2, 5, 10]
 ML_BASE_DISPENSACION = {2: 2.2, 5: 5.1}    # ml reales dispensados pre-merma
 STOCK_CRITICO        = 10   # ml — badge rojo
 STOCK_BAJO           = 20   # ml — badge amarillo
-TZ_PERU = pytz.timezone("America/Lima")
+TZ_PERU = ZoneInfo("America/Lima")
 ```
 
 ## Estado de campos
@@ -108,14 +107,24 @@ TZ_PERU = pytz.timezone("America/Lima")
 | PUT | `/api/v1/cotizaciones/{id}` | X-API-Key | Cambiar estado cotización |
 | GET | `/api/v1/estadisticas/resumen` | X-API-Key | Métricas pre-agregadas (hoy, mes, semana, top perfumes) |
 | GET | `/api/v1/estadisticas/clientes` | X-API-Key | Clientes agrupados con métricas, paginado |
+| GET | `/api/v1/estadisticas/historico` | X-API-Key | Histórico completo por mes (top, tamaños, envíos, distritos) |
+| POST | `/api/v1/catalogo/invalidar` | X-API-Key | Fuerza recarga de catálogo + completos desde Sheets |
 
-## Cache (`dependencies.py` + `estadisticas.py`)
+## Cache (todo en `dependencies.py`)
 
-- Catálogo: TTL 30 min — invalida al registrar venta (stock cambia)
-- Ventas: TTL 5 min (300 s) — invalida inmediato al POST/PUT venta via app
-- Cotizaciones: TTL 5 min (300 s) — invalida inmediato al POST/PUT cotización; PUT usa `repo.fetch_quotes()` fresco para fila_sheet exacto
-- Stats + Clientes (`estadisticas.py`): TTL 5 min — caché propio, invalida junto con ventas
+- Catálogo + completos: TTL 30 min — catálogo se invalida al registrar/anular venta y al ajustar stock
+- Ventas: TTL 5 min — POST invalida; PUT estado/agradecimiento **parchea** el df en memoria (`parchear_cache_ventas`) en vez de releer la hoja
+- Cotizaciones: TTL 5 min — invalida al POST/PUT; PUT usa `repo.fetch_quotes()` fresco para fila_sheet exacto
+- Stats (`cache_resumen`, `cache_clientes`, `cache_historico`): `CacheDerivado`, TTL 5 min, se invalidan juntos con `invalidar_derivados_ventas()` en cada cambio de ventas que afecte métricas. Calculan fuera del lock con contador de generación: un resultado calculado antes de una invalidación no se guarda.
+- Venta válida para métricas: `Estado` en `("Entregado", "Pendiente")` (`ESTADOS_VALIDOS` en `estadisticas.py`).
+
+## Escrituras a Sheets
+
+- Appends (venta, cotización) van por `_append_rows_verificado`: ante error ambiguo relee la columna de IDs y solo reintenta si el ID no quedó escrito. Nunca reintentar un append a ciegas.
+- Stock: toda escritura de `Stock_ml` bajo `stock_lock`, con `fetch_catalog(enrich=False)` fresco (no el caché).
+- Anular verifica que cada `fila_sheet` tenga el `ID_Compra` de la venta (409 si no).
+- Errores 500/503 al cliente sin `str(e)` (`error_interno`, `cargar_o_503`); el detalle va al log. No cambiar los textos de los 409: Flutter busca "aceptada" en el de conversión de cotizaciones.
 
 ## Stack
 
-FastAPI + uvicorn · gspread + google-auth · fpdf2 · pytz(`America/Lima`) · tenacity · cachetools
+FastAPI + uvicorn · gspread + google-auth · pandas · zoneinfo (`America/Lima`) · tenacity · cachetools · pytest

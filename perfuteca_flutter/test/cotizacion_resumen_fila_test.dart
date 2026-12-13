@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:perfuteca/features/cotizaciones/widgets/cotizacion_convertir_card.dart';
+import 'package:perfuteca/features/cotizaciones/widgets/cotizacion_form_widgets.dart';
 
 void main() {
   testWidgets('ResumenFila muestra label y valor', (tester) async {

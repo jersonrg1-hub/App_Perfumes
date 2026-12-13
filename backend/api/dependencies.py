@@ -79,7 +79,15 @@ _cache_catalogo:     TTLCache = TTLCache(maxsize=1, ttl=1800)  # 30 min
 _cache_ventas:       TTLCache = TTLCache(maxsize=1, ttl=300)   # 5 min (300 s)
 _cache_cotizaciones: TTLCache = TTLCache(maxsize=1, ttl=300)   # 5 min (300 s)
 _cache_completos:    TTLCache = TTLCache(maxsize=1, ttl=1800)  # 30 min, igual que catalogo
-_lock = threading.Lock()
+# Un lock por caché: con uno global, un miss de ventas esperaba a que
+# terminara la recarga de catálogo/cotizaciones (cada una ~1-2 s contra
+# Sheets) — al abrir Ventas se pedían en paralelo y se servían en fila.
+# Cada lock sigue serializando recarga/invalidación de SU caché, así que
+# la frescura tras POST/PUT no cambia.
+_lock_catalogo     = threading.Lock()
+_lock_ventas       = threading.Lock()
+_lock_cotizaciones = threading.Lock()
+_lock_completos    = threading.Lock()
 _K = "df"
 
 # Serializa TODA escritura de Stock_ml (add_stock, update_stock_batch,
@@ -90,7 +98,7 @@ stock_lock = threading.Lock()
 
 def get_catalogo_cached(repo: SheetsRepository) -> pd.DataFrame:
     """Catálogo desde cache (TTL 30 min) o recarga desde Sheets si expiró."""
-    with _lock:
+    with _lock_catalogo:
         try:
             return _cache_catalogo[_K]
         except KeyError:
@@ -102,7 +110,7 @@ def get_catalogo_cached(repo: SheetsRepository) -> pd.DataFrame:
 
 def get_ventas_cached(repo: SheetsRepository) -> pd.DataFrame:
     """Ventas desde cache (TTL 5 min) o recarga desde Sheets si expiró."""
-    with _lock:
+    with _lock_ventas:
         try:
             return _cache_ventas[_K]
         except KeyError:
@@ -114,7 +122,7 @@ def get_ventas_cached(repo: SheetsRepository) -> pd.DataFrame:
 
 def invalidar_cache_catalogo() -> None:
     """Llamar tras cualquier operación que modifique stock del catálogo."""
-    with _lock:
+    with _lock_catalogo:
         _cache_catalogo.clear()
     logger.debug("Cache catalogo invalidado")
 
@@ -125,7 +133,7 @@ def get_completos_cached(repo: SheetsRepository) -> dict[str, list[dict]]:
     Retorna {"5": [{"ml": 50, "precio": 340.0}, ...], ...} — perfumes sin
     completos simplemente no aparecen como clave.
     """
-    with _lock:
+    with _lock_completos:
         try:
             return _cache_completos[_K]
         except KeyError:
@@ -142,21 +150,21 @@ def get_completos_cached(repo: SheetsRepository) -> dict[str, list[dict]]:
 
 def invalidar_cache_completos() -> None:
     """Llamar junto con invalidar_cache_catalogo tras editar Precios_Completos."""
-    with _lock:
+    with _lock_completos:
         _cache_completos.clear()
     logger.debug("Cache completos invalidado")
 
 
 def invalidar_cache_ventas() -> None:
     """Llamar tras registrar o actualizar una venta."""
-    with _lock:
+    with _lock_ventas:
         _cache_ventas.clear()
     logger.debug("Cache ventas invalidado")
 
 
 def get_cotizaciones_cached(repo: SheetsRepository) -> pd.DataFrame:
     """Cotizaciones desde cache (TTL 5 min) o recarga desde Sheets si expiró."""
-    with _lock:
+    with _lock_cotizaciones:
         try:
             return _cache_cotizaciones[_K]
         except KeyError:
@@ -193,7 +201,7 @@ def paginate_df(df, serializer, limit: int, offset: int) -> dict:
 
 def invalidar_cache_cotizaciones() -> None:
     """Llamar tras guardar o actualizar una cotización."""
-    with _lock:
+    with _lock_cotizaciones:
         _cache_cotizaciones.clear()
     logger.debug("Cache cotizaciones invalidado")
 

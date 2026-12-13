@@ -385,9 +385,17 @@ final mesesDisponiblesProvider = FutureProvider<List<String>>((ref) async {
 // ── Mapa de stats por mes ─────────────────────────────────────────────────────
 
 class MesStat {
-  const MesStat({required this.numOrdenes, required this.total});
+  const MesStat({
+    required this.numOrdenes,
+    required this.total,
+    this.label = '',
+  });
   final int    numOrdenes;
   final double total;
+  // "Nov 2026" — vacío si el backend no lo manda; la UI cae a la clave.
+  final String label;
+
+  double get ticketPromedio => numOrdenes > 0 ? total / numOrdenes : 0;
 }
 
 final mesStatsMapProvider = FutureProvider<Map<String, MesStat>>((ref) async {
@@ -400,6 +408,7 @@ final mesStatsMapProvider = FutureProvider<Map<String, MesStat>>((ref) async {
       (e as Map<String, dynamic>)['clave'] as String: MesStat(
         numOrdenes: (e['num_ordenes'] as num?)?.toInt() ?? 0,
         total:      (e['total'] as num?)?.toDouble() ?? 0,
+        label:      e['label'] as String? ?? '',
       ),
   };
 });
@@ -503,6 +512,8 @@ class MesStatHistorico {
   final int            totalMl;
   final List<TopPerfume> topDecants;
   final List<TopPerfume> topCompletos;
+
+  double get ticketPromedio => numOrdenes > 0 ? total / numOrdenes : 0;
 }
 
 class HistorialGlobalStats {
@@ -517,8 +528,6 @@ class HistorialGlobalStats {
     required this.promedioMensual,
     required this.porMes,
     required this.mejorMesClave,
-    required this.masVendidosHistorico,
-    required this.distritoRanking,
   });
   final int                    totalVentas;
   final double                 totalIngresos;
@@ -530,8 +539,6 @@ class HistorialGlobalStats {
   final double                 promedioMensual;
   final List<MesStatHistorico> porMes;
   final String?                mejorMesClave;
-  final List<TopPerfume>       masVendidosHistorico;
-  final List<DistritoStat>     distritoRanking;
 }
 
 TopPerfume _topPerfumeFromJson(Map<String, dynamic> e, Map<String, dynamic> perfumesMap) {
@@ -600,21 +607,6 @@ final historialGlobalProvider = FutureProvider<HistorialGlobalStats>((ref) async
   final mejorMesClave   = data['mejor_mes_clave']  as String?;
   final promedioMensual = (data['promedio_mensual'] as num?)?.toDouble() ?? 0;
 
-  final topPerfumesRaw = data['top_perfumes'] as List<dynamic>? ?? [];
-  final masVendidosHistorico = topPerfumesRaw
-      .map((e) => _topPerfumeFromJson(e as Map<String, dynamic>, perfumesMap))
-      .toList();
-
-  final distritosRaw = data['ranking_distritos'] as List<dynamic>? ?? [];
-  final distritoRanking = distritosRaw.map((e) {
-    final m = e as Map<String, dynamic>;
-    return DistritoStat(
-      nombre:     m['nombre'] as String,
-      pedidos:    (m['pedidos']     as num?)?.toInt()    ?? 0,
-      totalSoles: (m['total_soles'] as num?)?.toDouble() ?? 0,
-    );
-  }).toList();
-
   return HistorialGlobalStats(
     totalVentas:          totalVentas,
     totalIngresos:        totalIngresos,
@@ -626,7 +618,128 @@ final historialGlobalProvider = FutureProvider<HistorialGlobalStats>((ref) async
     promedioMensual:      promedioMensual,
     porMes:               porMes,
     mejorMesClave:        mejorMesClave,
-    masVendidosHistorico: masVendidosHistorico,
-    distritoRanking:      distritoRanking,
   );
+});
+
+List<DistritoStat> _distritosFromJson(List<dynamic> raw) => raw.map((e) {
+      final m = e as Map<String, dynamic>;
+      return DistritoStat(
+        nombre:     m['nombre'] as String? ?? '',
+        pedidos:    (m['pedidos']     as num?)?.toInt()    ?? 0,
+        totalSoles: (m['total_soles'] as num?)?.toDouble() ?? 0,
+      );
+    }).toList();
+
+// ── Tendencias (Timeline / Comparar meses) ────────────────────────────────────
+
+/// 'YYYY-MM' de una fecha.
+String claveMes(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+
+/// Clave del mes calendario anterior ('2026-01' → '2025-12').
+String mesAnteriorClave(String clave) {
+  final p = clave.split('-');
+  return claveMes(DateTime(int.parse(p[0]), int.parse(p[1]) - 1));
+}
+
+/// % de cambio de [actual] respecto a [anterior]; null si no hay base.
+double? variacionPct(double actual, double anterior) =>
+    anterior == 0 ? null : (actual - anterior) / anterior * 100;
+
+/// Total estimado a fin de mes al ritmo actual. Null los días 1-2: con tan
+/// pocos días la extrapolación sale absurda.
+double? proyeccionMes(double totalAlDia, DateTime hoy) {
+  if (hoy.day < 3) return null;
+  final diasDelMes = DateTime(hoy.year, hoy.month + 1, 0).day;
+  return totalAlDia / hoy.day * diasDelMes;
+}
+
+// ── Detalle por período (Desglose + Top perfumes + Distritos) ─────────────────
+
+enum TopOrden { volumen, soles }
+
+/// Ordena una copia de [lista]. `volumen` = ml, o frascos si [completos].
+List<TopPerfume> ordenarTop(
+  List<TopPerfume> lista,
+  TopOrden orden, {
+  bool completos = false,
+}) {
+  num clave(TopPerfume p) => switch (orden) {
+        TopOrden.soles   => p.totalSoles,
+        TopOrden.volumen => completos ? p.cantidad : p.totalMl,
+      };
+  return [...lista]..sort((a, b) {
+      final c = clave(b).compareTo(clave(a));
+      if (c != 0) return c;
+      final s = b.totalSoles.compareTo(a.totalSoles);
+      return s != 0 ? s : a.nombre.compareTo(b.nombre);
+    });
+}
+
+class HistoricoPeriodo {
+  const HistoricoPeriodo({
+    required this.desgloseTamanio,
+    required this.desgloseEnvio,
+    required this.topDecants,
+    required this.topCompletos,
+    required this.topTodos,
+    required this.distritos,
+  });
+  final List<DesgloseItem> desgloseTamanio;
+  final List<DesgloseItem> desgloseEnvio;
+  final List<TopPerfume>   topDecants;
+  final List<TopPerfume>   topCompletos;
+  final List<TopPerfume>   topTodos;
+  final List<DistritoStat> distritos;
+}
+
+/// Arma el detalle de [periodo] ('todo' o 'YYYY-MM') desde el JSON de
+/// /historico. Un mes sin datos devuelve listas vacías.
+HistoricoPeriodo historicoPeriodoDesdeJson(
+  Map<String, dynamic> data,
+  String periodo,
+  Map<String, dynamic> perfumesMap,
+) {
+  final Map<String, dynamic> bloque;
+  if (periodo == 'todo') {
+    bloque = {
+      'tamanios':      data['tamanios_total'],
+      'tipos_envio':   data['tipos_envio_total'],
+      'top_perfumes':  data['top_perfumes'],
+      'distritos':     data['ranking_distritos'],
+      // Backend sin redeploy no manda *_total → _topPorTipoRaw cae a
+      // top_perfumes como decants.
+      if (data.containsKey('top_decants_total'))
+        'top_decants':   data['top_decants_total'],
+      if (data.containsKey('top_completos_total'))
+        'top_completos': data['top_completos_total'],
+    };
+  } else {
+    final porMes = (data['por_mes'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+    bloque = porMes.firstWhere(
+      (m) => m['clave'] == periodo,
+      orElse: () => const <String, dynamic>{},
+    );
+  }
+
+  List<TopPerfume> tops(List<dynamic> raw) => raw
+      .map((e) => _topPerfumeFromJson(e as Map<String, dynamic>, perfumesMap))
+      .toList();
+
+  final (decantsRaw, completosRaw) = _topPorTipoRaw(bloque);
+  return HistoricoPeriodo(
+    desgloseTamanio: tamaniosDesglose(bloque['tamanios'] as List<dynamic>? ?? []),
+    desgloseEnvio:   tiposEnvioDesglose(bloque['tipos_envio'] as List<dynamic>? ?? []),
+    topDecants:      tops(decantsRaw),
+    topCompletos:    tops(completosRaw),
+    topTodos:        tops(bloque['top_perfumes'] as List<dynamic>? ?? []),
+    distritos:       _distritosFromJson(bloque['distritos'] as List<dynamic>? ?? []),
+  );
+}
+
+final historicoPeriodoProvider =
+    FutureProvider.family<HistoricoPeriodo, String>((ref, periodo) async {
+  final data        = await ref.watch(historicoBackendProvider.future);
+  final perfumesMap = await ref.watch(perfumesMapProvider.future);
+  return historicoPeriodoDesdeJson(data, periodo, perfumesMap);
 });

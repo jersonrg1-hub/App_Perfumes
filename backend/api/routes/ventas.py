@@ -27,6 +27,7 @@ from backend.api.dependencies import (
     get_ventas_cached,
     invalidar_cache_catalogo,
     invalidar_cache_ventas,
+    parchear_cache_ventas,
     invalidar_cache_cotizaciones,
     verify_api_key,
     df_to_json_list,
@@ -357,7 +358,9 @@ def actualizar_estado_venta(
             except Exception as e:
                 raise HTTPException(status_code=500, detail=f"Error al actualizar estado: {e}")
 
-            invalidar_cache_ventas()
+            # Anuladas no viven en el caché (fetch_sales las excluye): se
+            # quitan de memoria en vez de releer toda la hoja.
+            parchear_cache_ventas(body.filas_sheet, eliminar=True)
             _estadisticas_mod._invalidar_cache_stats()
             _estadisticas_mod._invalidar_cache_clientes()
 
@@ -379,7 +382,12 @@ def actualizar_estado_venta(
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Error al actualizar estado: {e}")
 
-        invalidar_cache_ventas()
+        # Mismo cambio ya escrito en Sheets, aplicado al caché — la recarga
+        # de pendientes/agradecer/stats que pide Flutter sale de memoria.
+        parchear_cache_ventas(body.filas_sheet, {
+            "Estado": body.nuevo_estado,
+            **({"Agradecido": "Pendiente"} if body.nuevo_estado == "Entregado" else {}),
+        })
         _estadisticas_mod._invalidar_cache_stats()
         _estadisticas_mod._invalidar_cache_clientes()
 
@@ -428,5 +436,5 @@ def actualizar_agradecimiento(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al actualizar agradecimiento: {e}")
 
-    invalidar_cache_ventas()
+    parchear_cache_ventas(body.filas_sheet, {"Agradecido": body.valor})
     return {"id_venta": id_venta, "agradecido": body.valor}

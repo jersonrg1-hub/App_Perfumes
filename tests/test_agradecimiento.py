@@ -135,14 +135,14 @@ from backend.api.models import AgradecimientoUpdate
 def test_agradecimiento_escribe_valor_en_todas_las_filas(valor):
     repo = MagicMock()
     body = AgradecimientoUpdate(valor=valor, filas_sheet=[10, 11])
-    with patch.object(ventas_route, "invalidar_cache_ventas") as inval:
+    with patch.object(ventas_route, "parchear_cache_ventas") as parche:
         r = ventas_route.actualizar_agradecimiento("V001", body, repo=repo)
 
     assert repo.update_sales_multi_batch.call_args[0][0] == [
         (10, {COL_AGRADECIDO_NUM: valor}),
         (11, {COL_AGRADECIDO_NUM: valor}),
     ]
-    inval.assert_called_once()
+    parche.assert_called_once_with([10, 11], {"Agradecido": valor})
     assert r == {"id_venta": "V001", "agradecido": valor}
 
 

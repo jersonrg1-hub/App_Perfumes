@@ -160,15 +160,41 @@ class VentasRepository {
     }
   }
 
-  Future<void> actualizarEstadoOrden({
+  /// Devuelve el `warning` del backend (ej. anulada pero sin reponer stock),
+  /// o null si todo quedó bien.
+  Future<String?> actualizarEstadoOrden({
     required String idVenta,
     required String nuevoEstado,
     required List<int> filasSheet,
   }) async {
     try {
-      await _dio.put<dynamic>(
+      final res = await _dio.put<dynamic>(
         ApiConstants.ventaEstado(idVenta),
         data: {'nuevo_estado': nuevoEstado, 'filas_sheet': filasSheet},
+      );
+      final data = res.data;
+      return data is Map ? data['warning'] as String? : null;
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+
+  /// Corrige nombre y/o dirección de la orden (al menos uno). El backend
+  /// los guarda en Title Case en todas sus filas.
+  Future<void> editarDatosVenta({
+    required String idVenta,
+    required List<int> filasSheet,
+    String? comprador,
+    String? direccion,
+  }) async {
+    try {
+      await _dio.put<dynamic>(
+        ApiConstants.ventaDatos(idVenta),
+        data: {
+          'filas_sheet': filasSheet,
+          if (comprador != null) 'comprador': comprador,
+          if (direccion != null) 'direccion': direccion,
+        },
       );
     } on DioException catch (e) {
       throw mapDioError(e);

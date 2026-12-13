@@ -27,4 +27,6 @@ abstract class ApiConstants {
       '/api/v1/ventas/${Uri.encodeComponent(idVenta)}/estado';
   static String ventaAgradecimiento(String idVenta) =>
       '/api/v1/ventas/${Uri.encodeComponent(idVenta)}/agradecimiento';
+  static String ventaDatos(String idVenta) =>
+      '/api/v1/ventas/${Uri.encodeComponent(idVenta)}/datos';
 }

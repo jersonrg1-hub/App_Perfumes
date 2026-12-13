@@ -8,6 +8,7 @@ import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart'
     show nowPeru;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
+import 'package:perfuteca/features/ventas/widgets/editar_datos_venta_sheet.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/perfume.dart';
 import 'package:perfuteca/theme/app_colors.dart';
@@ -357,11 +358,18 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
         notifier.deshacer(orden.idCompra);
         return;
       }
-      final ok = await notifier.confirmar(orden.idCompra);
-      if (!ok) {
+      final resultado = await notifier.confirmar(orden.idCompra);
+      if (!resultado.ok) {
         messenger.showSnackBar(SnackBar(
           content: Text('No se pudo actualizar #${orden.idCompra}'),
           backgroundColor: AppColors.error,
+        ));
+      } else if (resultado.warning != null) {
+        // Ej. anulada pero el stock no se repuso: la usuaria debe corregirlo.
+        messenger.showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text('#${orden.idCompra}: ${resultado.warning}'),
+          backgroundColor: AppColors.warning,
         ));
       }
     });
@@ -499,6 +507,13 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   'S/ ${orden.total.toStringAsFixed(2)}',
                   style: AppTextStyles.priceLg
                       .copyWith(color: AppColors.primaryDark),
+                ),
+                IconButton(
+                  onPressed: () => mostrarEditarDatosVenta(context, orden),
+                  tooltip: 'Editar nombre y dirección',
+                  icon: const Icon(Icons.edit_outlined,
+                      size: 18, color: AppColors.primaryDark),
+                  visualDensity: VisualDensity.compact,
                 ),
               ],
             ),

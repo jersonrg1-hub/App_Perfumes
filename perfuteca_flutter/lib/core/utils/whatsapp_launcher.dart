@@ -18,13 +18,16 @@ String? _aliasNormalizadoOrNull(String? alias) {
 /// Si [alias] tiene contenido (ignorando espacios) se usa tal cual
 /// (WhatsApp resuelve `wa.me/<alias>` directo, sin prefijo de país).
 /// Si no, cae al comportamiento con [celular]: agrega prefijo `51` si
-/// falta. Si ambos son null/vacíos retorna '' (selector de chat).
+/// falta. El celular se reduce a dígitos: filas viejas del Sheet traen
+/// espacios, guiones o "+51" y wa.me falla con esos caracteres.
+/// Si ambos son null/vacíos retorna '' (selector de chat).
 String resolverDestinoWhatsApp({String? celular, String? alias}) {
   final aliasNormalizado = _aliasNormalizadoOrNull(alias);
   if (aliasNormalizado != null) return aliasNormalizado;
 
-  if (celular == null || celular.isEmpty) return '';
-  return celular.startsWith('51') ? celular : '51$celular';
+  final digitos = celular?.replaceAll(RegExp(r'\D'), '') ?? '';
+  if (digitos.isEmpty) return '';
+  return digitos.startsWith('51') ? digitos : '51$digitos';
 }
 
 /// Línea de contacto para mensajes de texto: celular + alias juntos si

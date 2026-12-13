@@ -51,6 +51,29 @@ void main() {
         '51987654321',
       );
     });
+
+    // Filas viejas del Sheet traen espacios, guiones o "+51": wa.me solo
+    // acepta dígitos, y sin limpiar "+51 987..." quedaba "51+51 987...".
+    test('celular con +51, espacios y guiones queda solo en digitos', () {
+      expect(
+        resolverDestinoWhatsApp(celular: '+51 987 654-321', alias: null),
+        '51987654321',
+      );
+    });
+
+    test('celular con espacios sin prefijo agrega 51', () {
+      expect(
+        resolverDestinoWhatsApp(celular: ' 987 654 321 ', alias: null),
+        '51987654321',
+      );
+    });
+
+    test('celular sin digitos retorna string vacio', () {
+      expect(
+        resolverDestinoWhatsApp(celular: '—', alias: null),
+        '',
+      );
+    });
   });
 
   group('lineaContacto', () {

@@ -31,9 +31,7 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
   void initState() {
     super.initState();
     _tab = TabController(length: 4, vsync: this);
-    // Repinta el título con el sub-tab activo también cuando el usuario
-    // cambia de tab con swipe (ventasTabProvider solo cubre el cambio
-    // programático vía animateTo).
+    // Repinta el título "Ventas · <sub-tab>" al tocar otra pestaña.
     _tab.addListener(() {
       if (!_tab.indexIsChanging) setState(() {});
     });
@@ -47,6 +45,10 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
 
   Future<void> _onRefresh() async {
     setState(() => _refreshing = true);
+    // Igual que el pull-to-refresh de Pendientes: las que esperan su
+    // "Deshacer" (o el API) siguen ocultas para no revivirlas.
+    ref.read(pendientesRemovidosProvider.notifier).state =
+        ref.read(cambioEstadoDiferidoProvider.notifier).enEspera;
     ref.invalidate(pendientesProvider);
     ref.read(agradecimientoRemovidosProvider.notifier).state = const {};
     ref.invalidate(porAgradecerProvider);
@@ -87,8 +89,6 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(ventasTabProvider, (_, next) => _tab.animateTo(next));
-
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(

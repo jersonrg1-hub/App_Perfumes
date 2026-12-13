@@ -68,6 +68,10 @@ COL_ESTADO_NUM: int = COLUMNAS_VENTAS.index("Estado") + 1
 # Se pone en "Pendiente" al marcar Entregado; Estado nunca cambia por esto.
 COL_AGRADECIDO_NUM: int = COLUMNAS_VENTAS.index("Agradecido") + 1
 
+# Columnas editables de una venta ya registrada (PUT /ventas/{id}/datos).
+COL_COMPRADOR_NUM: int = COLUMNAS_VENTAS.index("Comprador") + 1
+COL_DIRECCION_NUM: int = COLUMNAS_VENTAS.index("Direccion") + 1
+
 COLUMNAS_COTIZACIONES: list[str] = [
     "ID_Cotizacion", "Fecha", "Celular", "Items", "Total", "Estado", "alias",
 ]

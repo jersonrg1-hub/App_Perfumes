@@ -42,7 +42,12 @@ def _soles(df: pd.DataFrame) -> float:
 
 
 def _ml(df: pd.DataFrame) -> int:
-    return int(df["Ml_Vendido"].sum()) if "Ml_Vendido" in df.columns else 0
+    """ml vendidos en decants (2/5/10). Los completos no cuentan: un frasco
+    de 100 ml inflaría la cifra y no sale del stock por ml."""
+    if df.empty or "Ml_Vendido" not in df.columns:
+        return 0
+    ml = df["Ml_Vendido"]
+    return int(ml[ml.map(es_decant)].sum())
 
 
 def _totales(df: pd.DataFrame, *, con_ml: bool = True) -> dict:
@@ -464,7 +469,7 @@ def _compute_historico(df: pd.DataFrame) -> dict:
             "label":        f"{_MESES_CORTOS[int(month)]} {year}",
             "num_ordenes":  int(grupo["ID_Compra"].nunique()),
             "total":        float(grupo["Precio_Cobrado"].sum()),
-            "total_ml":     int(grupo["Ml_Vendido"].sum()),
+            "total_ml":     _ml(grupo),
             "top_perfumes": _top_perfumes(grupo),
             "top_decants":  top_decants,
             "top_completos": top_completos,
@@ -479,7 +484,7 @@ def _compute_historico(df: pd.DataFrame) -> dict:
     return {
         "total_ventas":      int(entregadas["ID_Compra"].nunique()),
         "total_ingresos":    float(entregadas["Precio_Cobrado"].sum()),
-        "total_ml":          int(entregadas["Ml_Vendido"].sum()),
+        "total_ml":          _ml(entregadas),
         "clientes_unicos":   int(entregadas["Celular"].nunique()),
         "primera_venta":     fechas_validas.min().date().isoformat() if not fechas_validas.empty else None,
         "por_mes":           por_mes,

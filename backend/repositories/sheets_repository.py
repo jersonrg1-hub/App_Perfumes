@@ -20,7 +20,7 @@ from backend.core.config import (
     SCOPES, SHEET_NAME,
     WORKSHEET_CATALOGO, WORKSHEET_VENTAS, WORKSHEET_COTIZACIONES,
     WORKSHEET_PRECIOS_COMPLETOS,
-    hoy_peru, ML_BASE_DISPENSACION, es_decant, COLUMNAS_VENTAS,
+    hoy_peru, ML_BASE_DISPENSACION, es_decant, COLUMNAS_VENTAS, COL_ESTADO_COT,
 )
 from backend.services.cotizacion_service import construir_items_txt
 logger = logging.getLogger(__name__)
@@ -52,6 +52,14 @@ class SheetsRepository:
         repo = SheetsRepository(creds)
         df = repo.fetch_catalog()
     """
+
+    # Serializa "calcular siguiente C###" + append en save_quote: sin esto,
+    # dos POST simultáneos (doble toque en "Enviar") leían el mismo máximo y
+    # guardaban dos cotizaciones con el mismo ID — y _append_rows_verificado
+    # usa ese ID para saber si un append ambiguo se aplicó. Atributo de clase:
+    # hay un solo repositorio por proceso y los tests construyen con __new__.
+    # (Las ventas ya van serializadas por stock_lock en la ruta.)
+    _quote_lock = threading.Lock()
 
     def __init__(self, credentials_info: dict):
         self._credentials_info = credentials_info
@@ -135,16 +143,16 @@ class SheetsRepository:
             return _intentar()
         except Exception as e:
             if self._es_rate_limit(e):
-                logger.error(f"[{contexto}] Rate limit persistente tras 5 intentos")
+                logger.error("[%s] Rate limit persistente tras 5 intentos", contexto)
                 raise
             self.invalidate_connection()
             if not idempotente:
                 logger.error(
-                    f"[{contexto}] {type(e).__name__} — escritura no idempotente, "
-                    f"sin reintento (pudo haberse aplicado): {e}"
+                    "[%s] %s — escritura no idempotente, sin reintento "
+                    "(pudo haberse aplicado): %s", contexto, type(e).__name__, e,
                 )
                 raise
-            logger.warning(f"[{contexto}] {type(e).__name__} — reconectando y reintentando...")
+            logger.warning("[%s] %s — reconectando y reintentando...", contexto, type(e).__name__)
             return fn()
 
     # ── Helpers internos ──────────────────────────────────────────────────────
@@ -309,6 +317,23 @@ class SheetsRepository:
                 return i + 2  # +1 por 1-based, +1 por el encabezado
         return None
 
+    def find_quote(self, id_cotizacion: str) -> tuple[int, str] | None:
+        """(fila_sheet, Estado) de una cotización en UNA llamada (batch_get de
+        las columnas ID y Estado), sin bajar la hoja entera. None si no existe."""
+        col_estado = gspread.utils.rowcol_to_a1(1, COL_ESTADO_COT).rstrip("1")
+        rangos = ["A2:A", f"{col_estado}2:{col_estado}"]
+        ids, estados = self._ejecutar_con_reintento(
+            lambda: self._get_worksheet(WORKSHEET_COTIZACIONES).batch_get(rangos),
+            "find_quote",
+        )
+        objetivo = str(id_cotizacion).strip()
+        for i, fila in enumerate(ids):
+            if fila and str(fila[0]).strip() == objetivo:
+                # La API omite filas/celdas vacías al final de la columna
+                estado = estados[i][0] if i < len(estados) and estados[i] else ""
+                return i + 2, str(estado).strip()
+        return None
+
     # ── Escrituras ────────────────────────────────────────────────────────────
 
     def _append_rows_verificado(self, worksheet: str, rows: list[list], contexto: str) -> None:
@@ -342,15 +367,15 @@ class SheetsRepository:
             ids = self._get_worksheet(worksheet).col_values(1)
         except Exception as e_verif:
             logger.error(
-                f"[{contexto}] no se pudo verificar si {id_ref} se escribió "
-                f"({type(e_verif).__name__}) — sin reintento"
+                "[%s] no se pudo verificar si %s se escribió (%s) — sin reintento",
+                contexto, id_ref, type(e_verif).__name__,
             )
             raise error_original
 
         if id_ref in ids:
-            logger.warning(f"[{contexto}] {id_ref} sí se escribió pese al error — sin reintento")
+            logger.warning("[%s] %s sí se escribió pese al error — sin reintento", contexto, id_ref)
             return
-        logger.warning(f"[{contexto}] {id_ref} no se escribió — reintentando una vez")
+        logger.warning("[%s] %s no se escribió — reintentando una vez", contexto, id_ref)
         _write()
 
     def append_sale_rows(self, rows: list[list]) -> None:
@@ -368,18 +393,19 @@ class SheetsRepository:
         self, celular: str, items: list[dict], total: float, alias: str | None = None,
     ) -> str:
         """Guarda una cotización y retorna el ID asignado."""
-        id_cotizacion = self.get_next_quote_id()
         items_txt = construir_items_txt(items)
-        fila = [
-            id_cotizacion,
-            str(hoy_peru()),
-            celular,
-            items_txt,
-            round(float(total), 2),
-            "Enviado",
-            alias or "",
-        ]
-        self._append_rows_verificado(WORKSHEET_COTIZACIONES, [fila], "save_quote")
+        with self._quote_lock:
+            id_cotizacion = self.get_next_quote_id()
+            fila = [
+                id_cotizacion,
+                str(hoy_peru()),
+                celular,
+                items_txt,
+                round(float(total), 2),
+                "Enviado",
+                alias or "",
+            ]
+            self._append_rows_verificado(WORKSHEET_COTIZACIONES, [fila], "save_quote")
         return id_cotizacion
 
     @staticmethod
@@ -428,16 +454,22 @@ class SheetsRepository:
         col_stock = self._col_stock(df_cat)
         ml_por_id = self._ml_por_perfume(items_vendidos, merma_pct)
 
+        encontrados = df_cat[df_cat["ID_Perfume"].astype(str).isin(ml_por_id)]
+        faltantes = set(ml_por_id) - set(encontrados["ID_Perfume"].astype(str))
+        if faltantes:
+            logger.warning("[update_stock_batch] ID_Perfume no encontrados en catalogo: %s", sorted(faltantes))
+
         peticiones = []
-        for _, row in df_cat[df_cat["ID_Perfume"].astype(str).isin(ml_por_id)].iterrows():
+        for _, row in encontrados.iterrows():
             id_fila = str(row["ID_Perfume"])
             valor_actual = float(row["Stock_ml"]) if row["Stock_ml"] else 0.0
             ml_necesario = ml_por_id[id_fila]
             nuevo_valor, insuficiente = self._clamp_stock(valor_actual, -ml_necesario)
             if insuficiente:
                 logger.warning(
-                    f"Stock insuficiente ID {id_fila}: disponible={valor_actual}ml, "
-                    f"vendido={ml_necesario}ml (incl. merma {merma_pct:.0%}) — fijando en 0"
+                    "Stock insuficiente ID %s: disponible=%sml, vendido=%sml "
+                    "(incl. merma %.0f%%) — fijando en 0",
+                    id_fila, valor_actual, ml_necesario, merma_pct * 100,
                 )
             peticiones.append({
                 "range": gspread.utils.rowcol_to_a1(int(row["fila_sheet"]), col_stock),
@@ -484,8 +516,8 @@ class SheetsRepository:
         nuevo_valor, hubiera_sido_negativo = self._clamp_stock(stock_actual, float(ml_delta))
         if hubiera_sido_negativo:
             logger.warning(
-                f"[add_stock] ID {id_perfume}: {stock_actual}ml {ml_delta:+.1f}ml "
-                f"resultaría negativo — fijando en 0"
+                "[add_stock] ID %s: %sml %+.1fml resultaría negativo — fijando en 0",
+                id_perfume, stock_actual, ml_delta,
             )
 
         celda = gspread.utils.rowcol_to_a1(int(row["fila_sheet"]), col_stock)
@@ -539,7 +571,7 @@ class SheetsRepository:
         for id_perf, ml_reponer in ml_por_id.items():
             fila = df_cat[df_cat["ID_Perfume"].astype(str) == id_perf]
             if fila.empty:
-                logger.warning(f"[restore_stock_batch] ID_Perfume {id_perf} no encontrado en catalogo")
+                logger.warning("[restore_stock_batch] ID_Perfume %s no encontrado en catalogo", id_perf)
                 continue
             row = fila.iloc[0]
             nuevo_valor = float(row["Stock_ml"]) + ml_reponer
@@ -600,7 +632,9 @@ class SheetsRepository:
         cat_future = None
         if cesta_decant:
             _executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            cat_future = _executor.submit(self.fetch_catalog)
+            # enrich=False: solo se usan ID_Perfume/Stock_ml/fila_sheet, no
+            # hace falta construir columnas de búsqueda ni tags.
+            cat_future = _executor.submit(self.fetch_catalog, enrich=False)
             _executor.shutdown(wait=False)  # no bloquea; el future sigue corriendo en su hilo
 
         filas = [
@@ -630,7 +664,7 @@ class SheetsRepository:
                 df_cat = cat_future.result()
                 self.update_stock_batch(cesta_decant, merma_pct, df_cat)
             except Exception as e:
-                logger.error(f"[register_complete_sale/stock] {type(e).__name__}: {e}")
+                logger.error("[register_complete_sale/stock] %s: %s", type(e).__name__, e)
                 raise StockUpdateError(id_compra, e)
 
         return id_compra

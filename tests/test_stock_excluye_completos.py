@@ -104,5 +104,5 @@ def test_anular_venta_con_ml_vendido_corrupto_no_lanza():
          patch.object(ventas_route, "invalidar_derivados_ventas"):
         resultado = ventas_route.actualizar_estado_venta("V001", body, repo=repo)
 
-    assert resultado == {"id_venta": "V001", "estado": "Anulado"}
+    assert resultado == {"id_venta": "V001", "estado": "Anulado", "warning": None}
     repo.restore_stock_batch.assert_not_called()

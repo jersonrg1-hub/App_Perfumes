@@ -60,8 +60,19 @@ def _sin_caches():
     )
 
 
-def test_entregado_escribe_estado_y_agradecido_pendiente():
+
+
+def _repo_de(id_venta):
+    """Repo mock cuyas filas leídas pertenecen todas a id_venta."""
     repo = MagicMock()
+    repo.get_sale_rows_batch.side_effect = lambda filas: {
+        f: {"ID_Compra": id_venta} for f in filas
+    }
+    return repo
+
+
+def test_entregado_escribe_estado_y_agradecido_pendiente():
+    repo = _repo_de("V001")
     body = EstadoVentaUpdate(nuevo_estado="Entregado", filas_sheet=[10, 11])
     a, b, c = _sin_caches()
     with a, b, c:
@@ -132,7 +143,7 @@ from backend.api.models import AgradecimientoUpdate
 
 @pytest.mark.parametrize("valor", ["Enviado", "Omitido", "Pendiente"])
 def test_agradecimiento_escribe_valor_en_todas_las_filas(valor):
-    repo = MagicMock()
+    repo = _repo_de("V001")
     body = AgradecimientoUpdate(valor=valor, filas_sheet=[10, 11])
     with patch.object(ventas_route, "parchear_cache_ventas") as parche:
         r = ventas_route.actualizar_agradecimiento("V001", body, repo=repo)
@@ -155,7 +166,7 @@ def test_agradecimiento_valor_invalido_422():
 
 
 def test_agradecimiento_error_sheets_500():
-    repo = MagicMock()
+    repo = _repo_de("V001")
     repo.update_sales_multi_batch.side_effect = RuntimeError("sheets caido")
     body = AgradecimientoUpdate(valor="Enviado", filas_sheet=[10])
     with pytest.raises(HTTPException) as exc:

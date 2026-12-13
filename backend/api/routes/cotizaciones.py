@@ -14,6 +14,7 @@ Flujo de POST /cotizaciones/:
        -> guarda fila con estado "Enviado"
     -> retorna CotizacionRegistrada(id_cotizacion="C015")
 """
+from datetime import date
 from typing import Optional
 
 import pandas as pd
@@ -39,6 +40,10 @@ from backend.core.config import COL_ESTADO_COT
 router = APIRouter(dependencies=[Depends(verify_api_key)])
 
 _ESTADOS_VALIDOS = {"Enviado", "Confirmado", "Anulado", "Aceptada"}
+# Estados finales: una cotización Aceptada (ya es venta) o Anulada no vuelve
+# a Enviado/Confirmado — si no, podría reconvertirse en una venta duplicada.
+# Repetir el mismo estado sí se permite (reintento idempotente de Flutter).
+_ESTADOS_FINALES = {"aceptada", "anulado"}
 
 
 @router.get(
@@ -50,7 +55,7 @@ def listar_cotizaciones(
     limit: int = Query(50, ge=1, le=500, description="Items por pagina"),
     offset: int = Query(0, ge=0, description="Items a omitir"),
     estado: Optional[str] = Query(None, description="Filtrar por estado"),
-    fecha_desde: Optional[str] = Query(
+    fecha_desde: Optional[date] = Query(
         None, description="Filtrar Fecha >= valor (ISO yyyy-mm-dd)"
     ),
     repo: SheetsRepository = Depends(get_repo),
@@ -68,14 +73,8 @@ def listar_cotizaciones(
     if not df.empty and estado and "Estado" in df.columns:
         df = df[df["Estado"] == estado]
 
-    if not df.empty and fecha_desde and "Fecha" in df.columns:
-        fecha_desde_dt = pd.to_datetime(fecha_desde, errors="coerce")
-        if pd.isna(fecha_desde_dt):
-            raise HTTPException(
-                status_code=422,
-                detail=f"fecha_desde invalida: '{fecha_desde}' (formato esperado yyyy-mm-dd)",
-            )
-        df = df[df["Fecha"] >= fecha_desde_dt]
+    if not df.empty and fecha_desde is not None and "Fecha" in df.columns:
+        df = df[df["Fecha"] >= pd.Timestamp(fecha_desde)]
 
     if not df.empty and "Fecha" in df.columns:
         df = df.sort_values("Fecha", ascending=False, na_position="last")
@@ -142,8 +141,9 @@ def actualizar_estado_cotizacion(
 ):
     """
     Actualiza estado de una cotizacion (Confirmado / Anulado / Aceptado).
-    El fila_sheet se resuelve internamente por ID, leyendo solo la columna
-    de IDs fresca (no el caché ni la hoja entera).
+    Fila y estado actual se leen frescos en 1 llamada (columnas ID y Estado,
+    no el caché ni la hoja entera). Desde Aceptada/Anulado solo se acepta
+    repetir el mismo estado: 409 para cualquier otro cambio.
     Para Flutter: boton de conversión a venta.
     """
     if body.nuevo_estado not in _ESTADOS_VALIDOS:
@@ -152,9 +152,17 @@ def actualizar_estado_cotizacion(
             detail=f"Estado invalido. Validos: {sorted(_ESTADOS_VALIDOS)}",
         )
     try:
-        fila_sheet = repo.find_quote_row(id_cotizacion)
-        if fila_sheet is None:
+        encontrada = repo.find_quote(id_cotizacion)
+        if encontrada is None:
             raise HTTPException(status_code=404, detail="Cotización no encontrada")
+        fila_sheet, estado_actual = encontrada
+        if estado_actual.lower() == body.nuevo_estado.lower():
+            return {"id_cotizacion": id_cotizacion, "estado": body.nuevo_estado}
+        if estado_actual.lower() in _ESTADOS_FINALES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"La cotización está {estado_actual} y ya no puede cambiar de estado",
+            )
         repo.update_quote_status(
             nuevo_estado=body.nuevo_estado,
             fila_sheet=fila_sheet,

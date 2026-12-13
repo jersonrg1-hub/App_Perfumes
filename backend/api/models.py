@@ -240,6 +240,33 @@ class AgradecimientoUpdate(BaseModel):
     )
 
 
+class EdicionVentaUpdate(BaseModel):
+    """Body para PUT /ventas/{id}/datos. Solo nombre y dirección son
+    corregibles; al menos uno de los dos. Se guardan en Title Case, igual
+    que al registrar la venta."""
+    comprador: Optional[str] = None
+    direccion: Optional[str] = None
+    filas_sheet: list[FilaSheet] = Field(
+        ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
+    )
+
+    @field_validator("comprador", "direccion")
+    @classmethod
+    def _no_vacio(cls, v):
+        if v is None:
+            return v
+        v = v.strip()
+        if not v:
+            raise ValueError("no puede estar vacío")
+        return v.title()
+
+    @model_validator(mode="after")
+    def _algo_que_cambiar(self):
+        if self.comprador is None and self.direccion is None:
+            raise ValueError("Debe enviar comprador o direccion")
+        return self
+
+
 # ── Cotizaciones — Requests ───────────────────────────────────────────────────
 
 class CotizacionRequest(BaseModel):

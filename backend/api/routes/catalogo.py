@@ -186,10 +186,10 @@ def ajustar_stock(
     except PerfumeNoEncontradoError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
-        logger.error(f"[ajustar_stock] Catálogo inválido: {e}")
+        logger.error("[ajustar_stock] Catálogo inválido: %s", e)
         raise HTTPException(status_code=503, detail="Catálogo no disponible. Intenta nuevamente.")
     except Exception as e:
-        logger.error(f"[ajustar_stock] {type(e).__name__}: {e}")
+        logger.error("[ajustar_stock] %s: %s", type(e).__name__, e)
         raise HTTPException(status_code=503, detail="Error al ajustar stock. Intenta nuevamente.")
 
     return AjusteStockResponse(id_perfume=id_perfume, stock_ml_nuevo=nuevo_stock)

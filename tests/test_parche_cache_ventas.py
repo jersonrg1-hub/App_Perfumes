@@ -61,10 +61,19 @@ def test_parche_columna_inexistente_invalida():
     assert repo.fetch_sales.call_count == 2
 
 
+def _repo_de(id_venta):
+    """Repo mock cuyas filas leídas pertenecen todas a id_venta."""
+    repo = MagicMock()
+    repo.get_sale_rows_batch.side_effect = lambda filas: {
+        f: {"ID_Compra": id_venta} for f in filas
+    }
+    return repo
+
+
 def test_put_entregado_parchea_cache():
     repo_cache = _cargar_cache(_df())
     body = EstadoVentaUpdate(nuevo_estado="Entregado", filas_sheet=[2, 3])
-    ventas_route.actualizar_estado_venta("V1", body, repo=MagicMock())
+    ventas_route.actualizar_estado_venta("V1", body, repo=_repo_de("V1"))
 
     df = deps.get_ventas_cached(repo_cache)
     assert repo_cache.fetch_sales.call_count == 1
@@ -89,7 +98,7 @@ def test_put_anulado_quita_filas_del_cache():
 def test_put_agradecimiento_parchea_cache():
     repo_cache = _cargar_cache(_df())
     body = AgradecimientoUpdate(valor="Enviado", filas_sheet=[3])
-    ventas_route.actualizar_agradecimiento("V1", body, repo=MagicMock())
+    ventas_route.actualizar_agradecimiento("V1", body, repo=_repo_de("V1"))
 
     df = deps.get_ventas_cached(repo_cache)
     assert repo_cache.fetch_sales.call_count == 1

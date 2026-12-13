@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
@@ -45,6 +46,13 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
   // índice cambió al resolverse otras órdenes por encima de ella.
   final Set<String> _yaAnimadas = {};
 
+  // Las que esperan su snackbar de "Deshacer" (o el API) siguen ocultas: si
+  // no, un pull-to-refresh durante esos 6 s las revive como pendientes.
+  void _limpiarRemovidos() {
+    ref.read(pendientesRemovidosProvider.notifier).state =
+        ref.read(cambioEstadoDiferidoProvider.notifier).enEspera;
+  }
+
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(pendientesAgrupadosProvider);
@@ -59,13 +67,13 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
         subtitle:
             'No se pudo conectar. Verifica tu conexión e intenta de nuevo.',
         onRetry: () {
-          ref.read(pendientesRemovidosProvider.notifier).state = const {};
+          _limpiarRemovidos();
           ref.invalidate(pendientesProvider);
         },
       ),
       data: (pendientes) {
         Future<void> onRefresh() async {
-          ref.read(pendientesRemovidosProvider.notifier).state = const {};
+          _limpiarRemovidos();
           ref.invalidate(pendientesProvider);
           await ref.read(pendientesProvider.future);
         }
@@ -324,60 +332,47 @@ class OrdenAgrupadaCard extends ConsumerStatefulWidget {
 }
 
 class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
-  // Evita doble-tap: sin esto, tocar "Anular"/"Entregado" dos veces (o ambos
-  // botones seguidos) antes de que responda el API dispara dos llamadas
-  // concurrentes a actualizarEstadoOrden para la misma orden. No hay feedback
-  // visual asociado porque el optimistic-hide de abajo desmonta la tarjeta
-  // en el mismo frame, así que un segundo tap ya no tiene botón que tocar;
-  // este flag solo cubre el reintento tras un fallo (la tarjeta se restaura).
-  bool _procesando = false;
+  /// Oculta la orden y ofrece "Deshacer"; el API se llama recién cuando el
+  /// snackbar se cierra sin deshacer (timeout, swipe, u otra acción que lo
+  /// reemplaza). Notifier y messenger se capturan ANTES del hide: la tarjeta
+  /// se desmonta en el mismo frame y su WidgetRef/context dejan de servir.
+  void _cambiarEstado(String nuevoEstado) {
+    final orden = widget.orden;
+    final notifier = ProviderScope.containerOf(context, listen: false)
+        .read(cambioEstadoDiferidoProvider.notifier);
+    final messenger = ScaffoldMessenger.of(context);
 
-  Future<void> _cambiarEstado(String nuevoEstado) async {
-    if (_procesando) return;
-    _procesando = true;
+    if (!notifier.programar(orden, nuevoEstado)) return;
+    HapticFeedback.lightImpact();
 
-    // Capturado antes del optimistic-hide: al agregar esta orden a
-    // pendientesRemovidosProvider el ListView la excluye de inmediato y
-    // esta State se desmonta en el mismo frame, mucho antes de que resuelva
-    // el await de abajo. Llamar ref.read/ref.invalidate (WidgetRef) después
-    // de eso lanza StateError porque el ref queda ligado al ciclo de vida
-    // del widget — el container no, así que lo usamos para todo lo que
-    // ocurre tras el await.
-    final container = ProviderScope.containerOf(context, listen: false);
-
-    // Optimista: ocultar la tarjeta de inmediato
-    container
-        .read(pendientesRemovidosProvider.notifier)
-        .update((s) => {...s, widget.orden.idCompra});
-
-    final ok = await container.read(estadoVentaProvider.notifier).actualizar(
-          idVenta: widget.orden.idCompra,
-          nuevoEstado: nuevoEstado,
-          filasSheet: widget.orden.filas,
-        );
-
-    _procesando = false;
-
-    if (!ok) {
-      // Restaurar si el API falló. actualizar() solo invalida
-      // pendientesProvider cuando SÍ tiene éxito — si el fallo fue por
-      // conflicto (ej. otro dispositivo ya anuló/entregó esta misma orden,
-      // backend responde 409/500), la lista en caché sigue mostrando el
-      // estado viejo. Sin invalidar acá, restaurar la tarjeta la revive con
-      // datos obsoletos en vez de reflejar la verdad del servidor.
-      container
-          .read(pendientesRemovidosProvider.notifier)
-          .update((s) => {...s}..remove(widget.orden.idCompra));
-      container.invalidate(pendientesProvider);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Error al actualizar el estado'),
-            backgroundColor: AppColors.error,
+    final entregado = nuevoEstado == 'Entregado';
+    // Cierra el snackbar anterior (si lo hay) → esa orden se confirma ya, así
+    // marcar varias seguidas no encola snackbars de 6 s uno tras otro.
+    messenger.hideCurrentSnackBar();
+    messenger
+        .showSnackBar(SnackBar(
+          duration: const Duration(seconds: 6),
+          content: Text(
+            '${entregado ? 'Entregada' : 'Anulada'} · '
+            '#${orden.idCompra} ${orden.comprador ?? ''}'.trim(),
           ),
-        );
+          // La lógica vive en .closed para tener un solo punto de decisión.
+          action: SnackBarAction(label: 'Deshacer', onPressed: () {}),
+        ))
+        .closed
+        .then((reason) async {
+      if (reason == SnackBarClosedReason.action) {
+        notifier.deshacer(orden.idCompra);
+        return;
       }
-    }
+      final ok = await notifier.confirmar(orden.idCompra);
+      if (!ok) {
+        messenger.showSnackBar(SnackBar(
+          content: Text('No se pudo actualizar #${orden.idCompra}'),
+          backgroundColor: AppColors.error,
+        ));
+      }
+    });
   }
 
   Future<void> _enviarComunidad() async {
@@ -411,75 +406,6 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
         '💰 *Total: S/ ${orden.total.toStringAsFixed(2)}*\n'
         '💳 *Pago:* ${orden.metodoPago ?? '—'}';
     await abrirWhatsAppBusiness(mensaje: msg);
-  }
-
-  Future<void> _confirmarEntregado() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        ),
-        backgroundColor: AppColors.surface,
-        title: const Row(children: [
-          Icon(Icons.check_circle_outline_rounded,
-              color: AppColors.success, size: 20),
-          SizedBox(width: AppSpacing.sm),
-          Text('Confirmar entrega'),
-        ]),
-        content: Text(
-          '¿Marcar como entregada la orden #${widget.orden.idCompra} '
-          'de ${widget.orden.comprador ?? '—'}?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.success),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Confirmar'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (ok == true) _cambiarEstado('Entregado');
-  }
-
-  Future<void> _confirmarAnular() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        ),
-        backgroundColor: AppColors.surface,
-        title: const Row(children: [
-          Icon(Icons.cancel_outlined, color: AppColors.error, size: 20),
-          SizedBox(width: AppSpacing.sm),
-          Text('Anular orden'),
-        ]),
-        content: Text(
-          '¿Anular la orden #${widget.orden.idCompra} de ${widget.orden.comprador ?? '—'}?\n'
-          'Se anularán los ${widget.orden.items.length} ítems.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Anular'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (ok == true) _cambiarEstado('Anulado');
   }
 
   @override
@@ -701,7 +627,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _confirmarAnular,
+                        onPressed: () => _cambiarEstado('Anulado'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.error,
                           side: const BorderSide(color: AppColors.error),
@@ -716,7 +642,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                     Expanded(
                       flex: 2,
                       child: FilledButton.icon(
-                        onPressed: _confirmarEntregado,
+                        onPressed: () => _cambiarEstado('Entregado'),
                         style: FilledButton.styleFrom(
                           backgroundColor: AppColors.success,
                           padding: const EdgeInsets.symmetric(

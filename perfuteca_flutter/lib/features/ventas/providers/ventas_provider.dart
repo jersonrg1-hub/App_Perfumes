@@ -308,3 +308,65 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
 
 final estadoVentaProvider =
     AsyncNotifierProvider<EstadoVentaNotifier, void>(EstadoVentaNotifier.new);
+
+// ── Cambio de estado diferido (Entregado/Anulado con Deshacer) ───────────────
+
+/// Entregado/Anulado sin diálogo: la orden se oculta al instante y el API se
+/// llama recién en [confirmar], cuando se cierra el snackbar de "Deshacer".
+/// Diferir (en vez de marcar y luego revertir a "Pendiente" como en
+/// Agradecer) evita depender de que el backend sepa des-anular una orden:
+/// deshacer nunca toca el API.
+class CambioEstadoDiferidoNotifier extends Notifier<void> {
+  final Map<String, ({String estado, List<int> filas})> _enEspera = {};
+
+  @override
+  void build() {}
+
+  /// IDs ocultos por un cambio aún no confirmado (o en vuelo) — un
+  /// pull-to-refresh debe mantenerlos ocultos al limpiar los removidos.
+  Set<String> get enEspera => _enEspera.keys.toSet();
+
+  /// false si la orden ya tiene un cambio en espera (doble tap).
+  bool programar(OrdenAgrupada orden, String nuevoEstado) {
+    if (_enEspera.containsKey(orden.idCompra)) return false;
+    _enEspera[orden.idCompra] = (estado: nuevoEstado, filas: orden.filas);
+    ref
+        .read(pendientesRemovidosProvider.notifier)
+        .update((s) => {...s, orden.idCompra});
+    return true;
+  }
+
+  void deshacer(String idCompra) {
+    if (_enEspera.remove(idCompra) == null) return;
+    ref
+        .read(pendientesRemovidosProvider.notifier)
+        .update((s) => {...s}..remove(idCompra));
+  }
+
+  /// Envía el cambio al API. Si falla, la orden reaparece con datos frescos
+  /// del servidor (otro cambio pudo haberla resuelto). true si no había nada
+  /// en espera (ya deshecha).
+  Future<bool> confirmar(String idCompra) async {
+    final p = _enEspera[idCompra];
+    if (p == null) return true;
+    final ok = await ref.read(estadoVentaProvider.notifier).actualizar(
+          idVenta: idCompra,
+          nuevoEstado: p.estado,
+          filasSheet: p.filas,
+        );
+    // Se quita recién al terminar: mientras el API está en vuelo un refresh
+    // no debe revivir la tarjeta.
+    _enEspera.remove(idCompra);
+    if (!ok) {
+      ref
+          .read(pendientesRemovidosProvider.notifier)
+          .update((s) => {...s}..remove(idCompra));
+      ref.invalidate(pendientesProvider);
+    }
+    return ok;
+  }
+}
+
+final cambioEstadoDiferidoProvider =
+    NotifierProvider<CambioEstadoDiferidoNotifier, void>(
+        CambioEstadoDiferidoNotifier.new);

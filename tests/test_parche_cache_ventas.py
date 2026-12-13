@@ -76,7 +76,7 @@ def test_put_anulado_quita_filas_del_cache():
     repo_cache = _cargar_cache(_df())
     repo = MagicMock()
     repo.get_sale_rows_batch.return_value = {
-        4: {"Estado": "Pendiente", "ID_Perfume": "", "Ml_Vendido": 0},
+        4: {"ID_Compra": "V2", "Estado": "Pendiente", "ID_Perfume": "", "Ml_Vendido": 0},
     }
     body = EstadoVentaUpdate(nuevo_estado="Anulado", filas_sheet=[4])
     ventas_route.actualizar_estado_venta("V2", body, repo=repo)

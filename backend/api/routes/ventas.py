@@ -347,6 +347,20 @@ def actualizar_estado_venta(
         with _anulacion_lock:
             filas_dict = repo.get_sale_rows_batch(body.filas_sheet)
             filas_actuales = [filas_dict[f] for f in body.filas_sheet]
+            # fila_sheet viene del caché/Flutter: si alguien borró o movió
+            # filas a mano en Sheets, apunta a otra venta (o a una fila
+            # vacía). Anular eso marcaría la venta equivocada y repondría
+            # stock de otro perfume — se verifica con la lectura que ya hay.
+            ajenas = [
+                fila for fila, f in zip(body.filas_sheet, filas_actuales)
+                if str(f.get("ID_Compra", "")).strip() != id_venta
+            ]
+            if ajenas:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Las filas {ajenas} ya no corresponden a la venta "
+                    f"{id_venta} (¿se editó la hoja?). Recarga e intenta de nuevo.",
+                )
             if any(f.get("Estado") == "Anulado" for f in filas_actuales):
                 raise HTTPException(status_code=409, detail="La venta ya está anulada")
 

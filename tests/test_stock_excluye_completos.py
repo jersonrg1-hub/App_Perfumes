@@ -29,7 +29,7 @@ def test_register_complete_sale_excluye_completos_del_descuento_stock():
     }
 
     with patch.object(repo, "_get_worksheet", return_value=ws), \
-         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx: fn()), \
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx, **kw: fn()), \
          patch.object(repo, "fetch_catalog", return_value=MagicMock(empty=True)), \
          patch.object(repo, "update_stock_batch") as mock_update:
         repo.register_complete_sale(cesta, cliente, merma_pct=0.04)
@@ -54,7 +54,7 @@ def test_register_complete_sale_cesta_100pct_completos_no_toca_catalogo():
     }
 
     with patch.object(repo, "_get_worksheet", return_value=ws), \
-         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx: fn()), \
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx, **kw: fn()), \
          patch.object(repo, "fetch_catalog") as mock_fetch, \
          patch.object(repo, "update_stock_batch") as mock_update:
         id_compra = repo.register_complete_sale(cesta, cliente, merma_pct=0.04)
@@ -71,8 +71,8 @@ from backend.api.routes import ventas as ventas_route
 def test_anular_venta_excluye_completos_del_restock():
     repo = MagicMock()
     repo.get_sale_rows_batch.return_value = {
-        10: {"ID_Perfume": "P001", "Ml_Vendido": "5", "Estado": "Pendiente"},
-        11: {"ID_Perfume": "P002", "Ml_Vendido": "100", "Estado": "Pendiente"},
+        10: {"ID_Compra": "V001", "ID_Perfume": "P001", "Ml_Vendido": "5", "Estado": "Pendiente"},
+        11: {"ID_Compra": "V001", "ID_Perfume": "P002", "Ml_Vendido": "100", "Estado": "Pendiente"},
     }
     repo.fetch_catalog.return_value = MagicMock(empty=True)
 
@@ -94,7 +94,7 @@ def test_anular_venta_con_ml_vendido_corrupto_no_lanza():
     endpoint con un 500 después de que Estado=Anulado ya se escribió."""
     repo = MagicMock()
     repo.get_sale_rows_batch.return_value = {
-        10: {"ID_Perfume": "P001", "Ml_Vendido": "texto_invalido", "Estado": "Pendiente"},
+        10: {"ID_Compra": "V001", "ID_Perfume": "P001", "Ml_Vendido": "texto_invalido", "Estado": "Pendiente"},
     }
     repo.fetch_catalog.return_value = MagicMock(empty=True)
 

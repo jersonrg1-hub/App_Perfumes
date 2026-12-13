@@ -117,11 +117,19 @@ class SheetsRepository:
             and getattr(getattr(exc, "response", None), "status_code", None) == 429
         )
 
-    def _ejecutar_con_reintento(self, fn, contexto: str):
+    def _ejecutar_con_reintento(self, fn, contexto: str, *, idempotente: bool = True):
         """
         Envuelve fn() con resiliencia ante errores de la API de Google.
-        - 429 Rate Limit: backoff exponencial (2s → 60s, 5 intentos)
-        - Otros errores de API: reconecta y reintenta una vez
+        - 429 Rate Limit: backoff exponencial (2s → 60s, 5 intentos). Seguro
+          siempre: Google rechaza la request antes de aplicarla.
+        - Otros errores: reconecta y, solo si idempotente, reintenta una vez.
+
+        idempotente=False para appends (append_rows): un timeout de red puede
+        llegar DESPUÉS de que Sheets ya escribió las filas — reintentar las
+        duplicaría (misma venta/cotización dos veces). Se reconecta igual
+        para que la próxima request arranque limpia, y se relanza el error.
+        Lecturas y escrituras de valor absoluto (update/batch_update de una
+        celda a un valor fijo) sí son idempotentes: repetirlas da lo mismo.
         """
         @retry(
             retry=retry_if_exception(self._es_rate_limit),
@@ -138,8 +146,14 @@ class SheetsRepository:
             if self._es_rate_limit(e):
                 logger.error(f"[{contexto}] Rate limit persistente tras 5 intentos")
                 raise
-            logger.warning(f"[{contexto}] {type(e).__name__} — reconectando y reintentando...")
             self.invalidate_connection()
+            if not idempotente:
+                logger.error(
+                    f"[{contexto}] {type(e).__name__} — escritura no idempotente, "
+                    f"sin reintento (pudo haberse aplicado): {e}"
+                )
+                raise
+            logger.warning(f"[{contexto}] {type(e).__name__} — reconectando y reintentando...")
             return fn()
 
     # ── Helpers internos ──────────────────────────────────────────────────────
@@ -322,7 +336,7 @@ class SheetsRepository:
             self._get_worksheet(WORKSHEET_VENTAS).append_rows(
                 rows, value_input_option="USER_ENTERED"
             )
-        self._ejecutar_con_reintento(_write, "append_sale_rows")
+        self._ejecutar_con_reintento(_write, "append_sale_rows", idempotente=False)
 
     def mark_sales_delivered_batch(self, filas: list[int], col_estado: int) -> None:
         peticiones = [
@@ -363,7 +377,7 @@ class SheetsRepository:
             self._get_worksheet(WORKSHEET_COTIZACIONES).append_rows(
                 [fila], value_input_option="USER_ENTERED"
             )
-        self._ejecutar_con_reintento(_write, "save_quote")
+        self._ejecutar_con_reintento(_write, "save_quote", idempotente=False)
         return id_cotizacion
 
     @staticmethod

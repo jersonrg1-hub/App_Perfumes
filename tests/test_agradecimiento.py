@@ -36,7 +36,7 @@ def test_register_complete_sale_escribe_agradecido_vacio():
     }
 
     with patch.object(repo, "_get_worksheet", return_value=ws), \
-         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx: fn()), \
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda fn, ctx, **kw: fn()), \
          patch.object(repo, "fetch_catalog", return_value=MagicMock(empty=True)):
         try:
             repo.register_complete_sale(cesta, cliente, merma_pct=0.04)
@@ -78,7 +78,7 @@ def test_entregado_escribe_estado_y_agradecido_pendiente():
 def test_anulado_no_toca_agradecido():
     repo = MagicMock()
     repo.get_sale_rows_batch.return_value = {
-        10: {"ID_Perfume": "P001", "Ml_Vendido": "100", "Estado": "Pendiente"},
+        10: {"ID_Compra": "V001", "ID_Perfume": "P001", "Ml_Vendido": "100", "Estado": "Pendiente"},
     }
     body = EstadoVentaUpdate(nuevo_estado="Anulado", filas_sheet=[10])
     a, b, c, d = _sin_caches()

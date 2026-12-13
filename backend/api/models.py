@@ -13,10 +13,13 @@ Modelo de paginación:
   Todos los endpoints de lista devuelven Paginated[T] con metadata.
   Flutter puede implementar infinite scroll con has_more + offset.
 """
-from typing import Generic, Optional, TypeVar
+from typing import Annotated, Generic, Optional, TypeVar
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 T = TypeVar("T")
+
+# Fila 1 es el header de la hoja — escribir ahí pisaría "Estado"/"Agradecido".
+FilaSheet = Annotated[int, Field(ge=2)]
 
 
 # ── Paginación genérica ───────────────────────────────────────────────────────
@@ -212,7 +215,7 @@ class VentaRegistrada(BaseModel):
 class EstadoVentaUpdate(BaseModel):
     """Body para PUT /ventas/{id}/estado."""
     nuevo_estado: str = Field(..., description="Pendiente | Entregado | Anulado")
-    filas_sheet: list[int] = Field(
+    filas_sheet: list[FilaSheet] = Field(
         ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
     )
 
@@ -220,7 +223,7 @@ class EstadoVentaUpdate(BaseModel):
 class AgradecimientoUpdate(BaseModel):
     """Body para PUT /ventas/{id}/agradecimiento."""
     valor: str = Field(..., description="Enviado | Omitido | Pendiente (deshacer)")
-    filas_sheet: list[int] = Field(
+    filas_sheet: list[FilaSheet] = Field(
         ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
     )
 

@@ -112,9 +112,11 @@ TZ_PERU = ZoneInfo("America/Lima")
 
 ## Cache (todo en `dependencies.py`)
 
-- Catálogo + completos: TTL 30 min — catálogo se invalida al registrar/anular venta y al ajustar stock
+- Catálogo + completos: TTL 30 min — catálogo se invalida al registrar/anular venta; `PUT /{id}/stock` **parchea** `Stock_ml` en memoria (`parchear_cache_catalogo_stock`)
 - Ventas: TTL 5 min — POST invalida; PUT estado/agradecimiento **parchea** el df en memoria (`parchear_cache_ventas`) en vez de releer la hoja
-- Cotizaciones: TTL 5 min — invalida al POST/PUT; PUT usa `repo.fetch_quotes()` fresco para fila_sheet exacto
+- Cotizaciones: TTL 5 min — invalida al POST/PUT; PUT ubica la fila con `repo.find_quote_row()` (solo columna de IDs, fresca); la conversión a venta sí usa `fetch_quotes()` fresco porque necesita Estado
+- Getters/invalidadores comparten `_leer_o_cargar` / `_vaciar` (un lock por caché).
+- `get_image_url` memoizado (`lru_cache`); `construir_image_index` limpia esa caché.
 - Stats (`cache_resumen`, `cache_clientes`, `cache_historico`): `CacheDerivado`, TTL 5 min, se invalidan juntos con `invalidar_derivados_ventas()` en cada cambio de ventas que afecte métricas. Calculan fuera del lock con contador de generación: un resultado calculado antes de una invalidación no se guarda.
 - Venta válida para métricas: `Estado` en `("Entregado", "Pendiente")` (`ESTADOS_VALIDOS` en `estadisticas.py`).
 

@@ -30,6 +30,7 @@ from backend.api.dependencies import (
     paginate_df,
     invalidar_cache_catalogo,
     invalidar_cache_completos,
+    parchear_cache_catalogo_stock,
     verify_api_key,
     stock_lock,
     cargar_o_503,
@@ -172,12 +173,16 @@ def ajustar_stock(
 ):
     """
     Reponer stock rápido desde el tab Stock de Flutter. ml_delta positivo
-    agrega, negativo quita (clampeado a 0 mínimo). Invalida cache de
-    catálogo para que el próximo GET refleje el nuevo valor.
+    agrega, negativo quita (clampeado a 0 mínimo). Parchea el caché de
+    catálogo con el valor recién escrito: el próximo GET lo refleja sin
+    releer la hoja.
     """
     try:
         with stock_lock:
             nuevo_stock = repo.add_stock(id_perfume, body.ml_delta)
+            # Bajo el mismo lock que la escritura: el caché recibe los ajustes
+            # en el mismo orden en que quedaron en Sheets.
+            parchear_cache_catalogo_stock(id_perfume, nuevo_stock)
     except PerfumeNoEncontradoError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
@@ -187,7 +192,6 @@ def ajustar_stock(
         logger.error(f"[ajustar_stock] {type(e).__name__}: {e}")
         raise HTTPException(status_code=503, detail="Error al ajustar stock. Intenta nuevamente.")
 
-    invalidar_cache_catalogo()
     return AjusteStockResponse(id_perfume=id_perfume, stock_ml_nuevo=nuevo_stock)
 
 

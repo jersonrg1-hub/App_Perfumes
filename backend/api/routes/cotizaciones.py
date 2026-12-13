@@ -142,7 +142,8 @@ def actualizar_estado_cotizacion(
 ):
     """
     Actualiza estado de una cotizacion (Confirmado / Anulado / Aceptado).
-    El fila_sheet se resuelve internamente por ID.
+    El fila_sheet se resuelve internamente por ID, leyendo solo la columna
+    de IDs fresca (no el caché ni la hoja entera).
     Para Flutter: boton de conversión a venta.
     """
     if body.nuevo_estado not in _ESTADOS_VALIDOS:
@@ -151,13 +152,12 @@ def actualizar_estado_cotizacion(
             detail=f"Estado invalido. Validos: {sorted(_ESTADOS_VALIDOS)}",
         )
     try:
-        df = repo.fetch_quotes()  # fresco — necesita fila_sheet exacto
-        filas = df[df["ID_Cotizacion"].astype(str) == id_cotizacion]["fila_sheet"]
-        if filas.empty:
+        fila_sheet = repo.find_quote_row(id_cotizacion)
+        if fila_sheet is None:
             raise HTTPException(status_code=404, detail="Cotización no encontrada")
         repo.update_quote_status(
             nuevo_estado=body.nuevo_estado,
-            fila_sheet=int(filas.iloc[0]),
+            fila_sheet=fila_sheet,
             col_estado=COL_ESTADO_COT,
         )
         invalidar_cache_cotizaciones()

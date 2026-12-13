@@ -182,6 +182,15 @@ class SheetsRepository:
 
     # ── Lecturas ──────────────────────────────────────────────────────────────
 
+    def _leer_registros(self, worksheet: str, contexto: str) -> list[dict]:
+        """get_all_records con valores crudos (números/seriales, no texto formateado)."""
+        return self._ejecutar_con_reintento(
+            lambda: self._get_worksheet(worksheet).get_all_records(
+                value_render_option="UNFORMATTED_VALUE"
+            ),
+            contexto,
+        )
+
     def fetch_catalog(self, enrich: bool = True) -> pd.DataFrame:
         """
         Carga el catálogo completo. Por defecto lo enriquece con columnas
@@ -189,13 +198,7 @@ class SheetsRepository:
         costo cuando solo se necesitan columnas crudas (ej. localizar una fila
         por ID_Perfume para un ajuste puntual de Stock_ml).
         """
-        def _fetch():
-            return self._get_worksheet(WORKSHEET_CATALOGO).get_all_records(
-                value_render_option="UNFORMATTED_VALUE"
-            )
-
-        datos = self._ejecutar_con_reintento(_fetch, "fetch_catalog")
-        df = pd.DataFrame(datos)
+        df = pd.DataFrame(self._leer_registros(WORKSHEET_CATALOGO, "fetch_catalog"))
 
         if not df.empty:
             df["fila_sheet"] = range(2, len(df) + 2)
@@ -219,12 +222,7 @@ class SheetsRepository:
 
     def fetch_sales(self) -> pd.DataFrame:
         """Carga ventas, parsea fechas y filtra anuladas."""
-        def _fetch():
-            return self._get_worksheet(WORKSHEET_VENTAS).get_all_records(
-                value_render_option="UNFORMATTED_VALUE"
-            )
-
-        datos = self._ejecutar_con_reintento(_fetch, "fetch_sales")
+        datos = self._leer_registros(WORKSHEET_VENTAS, "fetch_sales")
         if not datos:
             return pd.DataFrame()
 
@@ -248,12 +246,7 @@ class SheetsRepository:
 
     def fetch_quotes(self) -> pd.DataFrame:
         """Carga cotizaciones con fechas parseadas."""
-        def _fetch():
-            return self._get_worksheet(WORKSHEET_COTIZACIONES).get_all_records(
-                value_render_option="UNFORMATTED_VALUE"
-            )
-
-        datos = self._ejecutar_con_reintento(_fetch, "fetch_quotes")
+        datos = self._leer_registros(WORKSHEET_COTIZACIONES, "fetch_quotes")
         if not datos:
             return pd.DataFrame()
 
@@ -275,12 +268,7 @@ class SheetsRepository:
         datos, que en Marca/Nombre produce #N/A pero en ID_Perfume queda vacío).
         Columnas resultantes: ID_Perfume (str), Ml (int), Precio (float).
         """
-        def _fetch():
-            return self._get_worksheet(WORKSHEET_PRECIOS_COMPLETOS).get_all_records(
-                value_render_option="UNFORMATTED_VALUE"
-            )
-
-        datos = self._ejecutar_con_reintento(_fetch, "fetch_precios_completos")
+        datos = self._leer_registros(WORKSHEET_PRECIOS_COMPLETOS, "fetch_precios_completos")
         if not datos:
             return pd.DataFrame(columns=["ID_Perfume", "Ml", "Precio"])
 
@@ -294,31 +282,32 @@ class SheetsRepository:
 
     # ── IDs correlativos ──────────────────────────────────────────────────────
 
+    def _leer_ids(self, worksheet: str, contexto: str) -> list[str]:
+        """Columna A (IDs) sin el encabezado — 1 columna, no la hoja entera."""
+        return self._ejecutar_con_reintento(
+            lambda: self._get_worksheet(worksheet).col_values(1)[1:], contexto
+        )
+
+    def _siguiente_id(self, worksheet: str, prefijo: str, contexto: str) -> str:
+        """Máximo número usado + 1 (V001, C042...). Huecos no se reutilizan."""
+        ids = self._extraer_ids_numericos(self._leer_ids(worksheet, contexto))
+        return f"{prefijo}{(max(ids) if ids else 0) + 1:03d}"
+
     def get_next_sale_id(self) -> str:
-        def _fetch():
-            return self._get_worksheet(WORKSHEET_VENTAS).col_values(1)[1:]  # skip header
-        ids_col = self._ejecutar_con_reintento(_fetch, "get_next_sale_id")
-        if not ids_col:
-            return "V001"
-        ids = self._extraer_ids_numericos(ids_col)
-        if not ids:
-            return "V001"
-        siguiente = max(ids) + 1
-        ids_set = set(ids)
-        while siguiente in ids_set:
-            siguiente += 1
-        return f"V{siguiente:03d}"
+        return self._siguiente_id(WORKSHEET_VENTAS, "V", "get_next_sale_id")
 
     def get_next_quote_id(self) -> str:
-        def _fetch():
-            return self._get_worksheet(WORKSHEET_COTIZACIONES).col_values(1)[1:]  # skip header
-        ids_col = self._ejecutar_con_reintento(_fetch, "get_next_quote_id")
-        if not ids_col:
-            return "C001"
-        ids = self._extraer_ids_numericos(ids_col)
-        if not ids:
-            return "C001"
-        return f"C{max(ids) + 1:03d}"
+        return self._siguiente_id(WORKSHEET_COTIZACIONES, "C", "get_next_quote_id")
+
+    def find_quote_row(self, id_cotizacion: str) -> int | None:
+        """fila_sheet de una cotización leyendo solo la columna de IDs.
+        Para cambiar su Estado no hace falta bajar la hoja entera."""
+        ids = self._leer_ids(WORKSHEET_COTIZACIONES, "find_quote_row")
+        objetivo = str(id_cotizacion).strip()
+        for i, valor in enumerate(ids):
+            if str(valor).strip() == objetivo:
+                return i + 2  # +1 por 1-based, +1 por el encabezado
+        return None
 
     # ── Escrituras ────────────────────────────────────────────────────────────
 
@@ -405,22 +394,39 @@ class SheetsRepository:
         nuevo = valor_actual + delta
         return max(0.0, nuevo), nuevo < 0
 
-    def update_stock_batch(
-        self, items_vendidos: list[dict], merma_pct: float, df_catalogo: pd.DataFrame
-    ) -> None:
-        """Descuenta stock en batch considerando merma. Caller provee df_catalogo."""
-        df_cat = df_catalogo
+    @staticmethod
+    def _validar_catalogo(df_cat: pd.DataFrame) -> None:
+        """ValueError si el catálogo no sirve para escribir Stock_ml (→ 503)."""
         if df_cat.empty or "fila_sheet" not in df_cat.columns:
             raise ValueError("Catálogo vacío o sin fila_sheet")
         if not {"Stock_ml", "ID_Perfume"}.issubset(df_cat.columns):
             raise ValueError("Faltan columnas ID_Perfume o Stock_ml en Catalogo")
 
-        col_stock = self._col_stock(df_cat)
-
+    @classmethod
+    def _ml_por_perfume(cls, items: list[dict], merma_pct: float) -> dict[str, float]:
+        """ml con merma sumados por ID_Perfume: 2+ items del mismo perfume
+        generan UNA escritura, así ninguna pisa a la anterior."""
         ml_por_id: dict[str, float] = {}
-        for item in items_vendidos:
+        for item in items:
             id_perf = str(item["id_perfume"])
-            ml_por_id[id_perf] = ml_por_id.get(id_perf, 0) + self._ml_con_merma(item["ml"], merma_pct)
+            ml_por_id[id_perf] = ml_por_id.get(id_perf, 0) + cls._ml_con_merma(item["ml"], merma_pct)
+        return ml_por_id
+
+    def _escribir_stock(self, peticiones: list[dict], contexto: str) -> None:
+        if peticiones:
+            self._ejecutar_con_reintento(
+                lambda: self._get_worksheet(WORKSHEET_CATALOGO).batch_update(peticiones),
+                contexto,
+            )
+
+    def update_stock_batch(
+        self, items_vendidos: list[dict], merma_pct: float, df_catalogo: pd.DataFrame
+    ) -> None:
+        """Descuenta stock en batch considerando merma. Caller provee df_catalogo."""
+        df_cat = df_catalogo
+        self._validar_catalogo(df_cat)
+        col_stock = self._col_stock(df_cat)
+        ml_por_id = self._ml_por_perfume(items_vendidos, merma_pct)
 
         peticiones = []
         for _, row in df_cat[df_cat["ID_Perfume"].astype(str).isin(ml_por_id)].iterrows():
@@ -438,10 +444,7 @@ class SheetsRepository:
                 "values": [[nuevo_valor]],
             })
 
-        if peticiones:
-            def _write():
-                self._get_worksheet(WORKSHEET_CATALOGO).batch_update(peticiones)
-            self._ejecutar_con_reintento(_write, "update_stock_batch")
+        self._escribir_stock(peticiones, "update_stock_batch")
 
     @staticmethod
     def _ml_con_merma(ml_vendido: float, merma_pct: float) -> float:
@@ -468,10 +471,7 @@ class SheetsRepository:
         de datos/infra, no de que el perfume no exista).
         """
         df_cat = self.fetch_catalog(enrich=False)
-        if df_cat.empty or "fila_sheet" not in df_cat.columns:
-            raise ValueError("Catálogo vacío o sin fila_sheet")
-        if not {"Stock_ml", "ID_Perfume"}.issubset(df_cat.columns):
-            raise ValueError("Faltan columnas ID_Perfume o Stock_ml en Catalogo")
+        self._validar_catalogo(df_cat)
 
         fila = df_cat[df_cat["ID_Perfume"].astype(str) == str(id_perfume)]
         if fila.empty:
@@ -531,17 +531,9 @@ class SheetsRepository:
         Caller provee df_catalogo. items_anulados: [{"id_perfume": ..., "ml": ...}, ...]
         """
         df_cat = df_catalogo
-        if df_cat.empty or "fila_sheet" not in df_cat.columns:
-            raise ValueError("Catálogo vacío o sin fila_sheet")
-        if not {"Stock_ml", "ID_Perfume"}.issubset(df_cat.columns):
-            raise ValueError("Faltan columnas ID_Perfume o Stock_ml en Catalogo")
-
+        self._validar_catalogo(df_cat)
         col_stock = self._col_stock(df_cat)
-
-        ml_por_id: dict[str, float] = {}
-        for item in items_anulados:
-            id_perf = str(item["id_perfume"])
-            ml_por_id[id_perf] = ml_por_id.get(id_perf, 0) + self._ml_con_merma(item["ml"], merma_pct)
+        ml_por_id = self._ml_por_perfume(items_anulados, merma_pct)
 
         peticiones = []
         for id_perf, ml_reponer in ml_por_id.items():
@@ -556,10 +548,7 @@ class SheetsRepository:
                 "values": [[nuevo_valor]],
             })
 
-        if peticiones:
-            def _write():
-                self._get_worksheet(WORKSHEET_CATALOGO).batch_update(peticiones)
-            self._ejecutar_con_reintento(_write, "restore_stock_batch")
+        self._escribir_stock(peticiones, "restore_stock_batch")
 
     def update_sales_multi_batch(
         self, filas_cambios: list[tuple[int, dict[int, object]]]

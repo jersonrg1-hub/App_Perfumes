@@ -97,35 +97,41 @@ _K = "df"
 stock_lock = threading.Lock()
 
 
+def _leer_o_cargar(cache: TTLCache, lock: threading.Lock, cargar, nombre: str):
+    """Valor del caché o, si expiró/está vacío, lo carga con cargar() y lo guarda.
+    La carga ocurre bajo el lock de ESE caché: dos requests simultáneas con
+    miss hacen un solo fetch a Sheets."""
+    with lock:
+        try:
+            return cache[_K]
+        except KeyError:
+            valor = cargar()
+            cache[_K] = valor
+            logger.debug("Cache %s recargado desde Sheets", nombre)
+            return valor
+
+
+def _vaciar(cache: TTLCache, lock: threading.Lock, nombre: str) -> None:
+    with lock:
+        cache.clear()
+    logger.debug("Cache %s invalidado", nombre)
+
+
 def get_catalogo_cached(repo: SheetsRepository) -> pd.DataFrame:
     """Catálogo desde cache (TTL 30 min) o recarga desde Sheets si expiró."""
-    with _lock_catalogo:
-        try:
-            return _cache_catalogo[_K]
-        except KeyError:
-            df = repo.fetch_catalog()
-            _cache_catalogo[_K] = df
-            logger.debug("Cache catalogo recargado desde Sheets")
-            return df
+    return _leer_o_cargar(_cache_catalogo, _lock_catalogo, repo.fetch_catalog, "catalogo")
 
 
 def get_ventas_cached(repo: SheetsRepository) -> pd.DataFrame:
     """Ventas desde cache (TTL 5 min) o recarga desde Sheets si expiró."""
-    with _lock_ventas:
-        try:
-            return _cache_ventas[_K]
-        except KeyError:
-            df = repo.fetch_sales()
-            _cache_ventas[_K] = df
-            logger.debug("Cache ventas recargado desde Sheets")
-            return df
+    return _leer_o_cargar(_cache_ventas, _lock_ventas, repo.fetch_sales, "ventas")
 
 
-def invalidar_cache_catalogo() -> None:
-    """Llamar tras cualquier operación que modifique stock del catálogo."""
-    with _lock_catalogo:
-        _cache_catalogo.clear()
-    logger.debug("Cache catalogo invalidado")
+def get_cotizaciones_cached(repo: SheetsRepository) -> pd.DataFrame:
+    """Cotizaciones desde cache (TTL 5 min) o recarga desde Sheets si expiró."""
+    return _leer_o_cargar(
+        _cache_cotizaciones, _lock_cotizaciones, repo.fetch_quotes, "cotizaciones"
+    )
 
 
 def get_completos_cached(repo: SheetsRepository) -> dict[str, list[dict]]:
@@ -134,33 +140,62 @@ def get_completos_cached(repo: SheetsRepository) -> dict[str, list[dict]]:
     Retorna {"5": [{"ml": 50, "precio": 340.0}, ...], ...} — perfumes sin
     completos simplemente no aparecen como clave.
     """
-    with _lock_completos:
-        try:
-            return _cache_completos[_K]
-        except KeyError:
-            df = repo.fetch_precios_completos()
-            agrupado: dict[str, list[dict]] = {}
-            for _, row in df.iterrows():
-                agrupado.setdefault(str(row["ID_Perfume"]), []).append(
-                    {"ml": int(row["Ml"]), "precio": float(row["Precio"])}
-                )
-            _cache_completos[_K] = agrupado
-            logger.debug("Cache completos recargado desde Sheets")
-            return agrupado
+    def _cargar() -> dict[str, list[dict]]:
+        df = repo.fetch_precios_completos()
+        agrupado: dict[str, list[dict]] = {}
+        for id_perf, ml, precio in zip(df["ID_Perfume"], df["Ml"], df["Precio"]):
+            agrupado.setdefault(str(id_perf), []).append(
+                {"ml": int(ml), "precio": float(precio)}
+            )
+        return agrupado
+
+    return _leer_o_cargar(_cache_completos, _lock_completos, _cargar, "completos")
+
+
+def invalidar_cache_catalogo() -> None:
+    """Llamar tras cualquier operación que modifique stock del catálogo."""
+    _vaciar(_cache_catalogo, _lock_catalogo, "catalogo")
 
 
 def invalidar_cache_completos() -> None:
     """Llamar junto con invalidar_cache_catalogo tras editar Precios_Completos."""
-    with _lock_completos:
-        _cache_completos.clear()
-    logger.debug("Cache completos invalidado")
+    _vaciar(_cache_completos, _lock_completos, "completos")
 
 
 def invalidar_cache_ventas() -> None:
     """Llamar tras registrar o actualizar una venta."""
-    with _lock_ventas:
-        _cache_ventas.clear()
-    logger.debug("Cache ventas invalidado")
+    _vaciar(_cache_ventas, _lock_ventas, "ventas")
+
+
+def invalidar_cache_cotizaciones() -> None:
+    """Llamar tras guardar o actualizar una cotización."""
+    _vaciar(_cache_cotizaciones, _lock_cotizaciones, "cotizaciones")
+
+
+def parchear_cache_catalogo_stock(id_perfume: str, stock_nuevo: float) -> None:
+    """Escribe en el catálogo cacheado el Stock_ml que ya quedó en Sheets, en
+    vez de invalidarlo: el GET que Flutter hace tras reponer stock sale de
+    memoria en lugar de releer la hoja (~1-2 s).
+
+    Copy-on-write, igual que parchear_cache_ventas. Si el caché no está
+    cargado no hace nada; si el perfume o la columna no están, invalida.
+    """
+    with _lock_catalogo:
+        try:
+            df = _cache_catalogo[_K]
+        except KeyError:
+            return
+        if df.empty or not {"ID_Perfume", "Stock_ml"}.issubset(df.columns):
+            _cache_catalogo.clear()
+            return
+        mask = df["ID_Perfume"].astype(str) == str(id_perfume)
+        if not mask.any():
+            _cache_catalogo.clear()
+            return
+        nuevo = df.copy()
+        nuevo.loc[mask, "Stock_ml"] = stock_nuevo
+        _cache_catalogo[_K] = nuevo
+    logger.debug("Cache catalogo parchado (stock %s)", id_perfume)
 
 
 def parchear_cache_ventas(
@@ -198,18 +233,6 @@ def parchear_cache_ventas(
                 nuevo.loc[mask, col] = valor
         _cache_ventas[_K] = nuevo
     logger.debug("Cache ventas parchado (%d filas)", int(mask.sum()))
-
-
-def get_cotizaciones_cached(repo: SheetsRepository) -> pd.DataFrame:
-    """Cotizaciones desde cache (TTL 5 min) o recarga desde Sheets si expiró."""
-    with _lock_cotizaciones:
-        try:
-            return _cache_cotizaciones[_K]
-        except KeyError:
-            df = repo.fetch_quotes()
-            _cache_cotizaciones[_K] = df
-            logger.debug("Cache cotizaciones recargado desde Sheets")
-            return df
 
 
 class CacheDerivado:
@@ -316,18 +339,17 @@ def paginate_df(df, serializer, limit: int, offset: int) -> dict:
     }
 
 
-def invalidar_cache_cotizaciones() -> None:
-    """Llamar tras guardar o actualizar una cotización."""
-    with _lock_cotizaciones:
-        _cache_cotizaciones.clear()
-    logger.debug("Cache cotizaciones invalidado")
-
-
 # ── Índice de imágenes ────────────────────────────────────────────────────────
 # Se construye una vez al arrancar leyendo el sistema de archivos.
 # Mapea: "chanel/coco_noir" → "/imagenes/chanel/coco_noir.jpg"
 
 _image_index: dict[str, str] = {}
+# Stems de cada marca en orden alfabético — get_image_url los recorría
+# filtrando y ordenando TODO el índice por cada perfume de cada request.
+_stems_por_marca: dict[str, list[str]] = {}
+
+_RE_PUNTUACION = re.compile(r"[.,'°]")
+_RE_ESPACIOS = re.compile(r"\s+")
 
 
 def construir_image_index(base_dir: Path) -> None:
@@ -338,6 +360,10 @@ def construir_image_index(base_dir: Path) -> None:
 
     Normalización: minúsculas, espacios → _, caracteres especiales eliminados.
     """
+    _image_index.clear()
+    _stems_por_marca.clear()
+    get_image_url.cache_clear()
+
     if not base_dir.exists():
         logger.warning("Directorio imagenes/ no encontrado — image_url siempre null")
         return
@@ -351,6 +377,10 @@ def construir_image_index(base_dir: Path) -> None:
                 clave = f"{brand_dir.name}/{img_file.stem}"
                 _image_index[clave] = f"/imagenes/{brand_dir.name}/{img_file.name}"
 
+    for clave in sorted(_image_index):
+        marca, stem = clave.split("/", 1)
+        _stems_por_marca.setdefault(marca, []).append(stem)
+
     logger.info("Image index construido: %d imagenes indexadas", len(_image_index))
 
 
@@ -360,18 +390,20 @@ def _normalizar(texto: str) -> str:
     s = unicodedata.normalize("NFD", texto)
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     s = s.lower()
-    s = s.replace("&", " ")          # "Dolce & Gabanna" → "dolce  gabanna"
-    s = re.sub(r"[.,'°]", "", s)     # quitar puntuación y símbolo °
+    s = s.replace("&", " ")              # "Dolce & Gabanna" → "dolce  gabanna"
+    s = _RE_PUNTUACION.sub("", s)        # quitar puntuación y símbolo °
     s = s.replace("-", " ")
-    s = re.sub(r"\s+", "_", s.strip())  # espacios múltiples → un solo _
-    s = s.strip("_")
-    return s
+    s = _RE_ESPACIOS.sub("_", s.strip())  # espacios múltiples → un solo _
+    return s.strip("_")
 
 
+@lru_cache(maxsize=2048)
 def get_image_url(marca: str, nombre: str) -> Optional[str]:
     """
     Retorna la URL de la imagen del perfume si existe en imagenes/.
     Usa matching progresivo para cubrir nombres con sufijos o palabras extra.
+    Memoizada: el índice solo cambia en construir_image_index (que limpia
+    esta caché), así que el mismo perfume no se re-normaliza por request.
 
     Pasos:
       1. Coincidencia exacta normalizada
@@ -387,34 +419,33 @@ def get_image_url(marca: str, nombre: str) -> Optional[str]:
     nombre_norm = _normalizar(nombre)
 
     # Paso 1: coincidencia exacta
-    clave = f"{marca_norm}/{nombre_norm}"
-    if clave in _image_index:
-        return _image_index[clave]
+    exacta = _image_index.get(f"{marca_norm}/{nombre_norm}")
+    if exacta:
+        return exacta
 
-    brand_prefix = f"{marca_norm}/"
-    brand_keys = sorted(k for k in _image_index if k.startswith(brand_prefix))
-    if not brand_keys:
+    stems = _stems_por_marca.get(marca_norm)
+    if not stems:
         return None
 
+    def _url(stem: str) -> str:
+        return _image_index[f"{marca_norm}/{stem}"]
+
     # Paso 2: prefijo
-    for k in brand_keys:
-        stem = k[len(brand_prefix):]
+    for stem in stems:
         if nombre_norm.startswith(stem) or stem.startswith(nombre_norm):
-            return _image_index[k]
+            return _url(stem)
 
     # Paso 3: todas las palabras del stem presentes en el nombre
     nombre_words = set(nombre_norm.split("_"))
-    for k in brand_keys:
-        stem = k[len(brand_prefix):]
+    for stem in stems:
         stem_words = set(stem.split("_"))
         if stem_words and stem_words.issubset(nombre_words):
-            return _image_index[k]
+            return _url(stem)
 
     # Paso 4: stem es sufijo del nombre (ej: l'inperatrice → imperatrice)
-    for k in brand_keys:
-        stem = k[len(brand_prefix):]
+    for stem in stems:
         if nombre_norm.endswith(stem):
-            return _image_index[k]
+            return _url(stem)
 
     return None
 
@@ -479,8 +510,10 @@ def df_to_json_list(
     """
     if cols is not None:
         df = df[[c for c in cols if c in df.columns]]
-    records = df.to_dict("records")
-    result = [{k: _serializar_valor(v) for k, v in row.items()} for row in records]
-    if snake:
-        result = [{k.lower(): v for k, v in row.items()} for row in result]
-    return result
+    # Claves de salida calculadas una vez por columna, no por celda; una sola
+    # pasada sobre los registros (antes: una para valores y otra para claves).
+    claves = [(c, c.lower() if snake else c) for c in df.columns]
+    return [
+        {salida: _serializar_valor(row[col]) for col, salida in claves}
+        for row in df.to_dict("records")
+    ]

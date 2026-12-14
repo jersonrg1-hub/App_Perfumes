@@ -100,10 +100,36 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
   }
 
+  /// Atrás del celular: primero retrocede dentro de Shalom Pro.
+  Future<void> _atras() async {
+    final web = _web;
+    if (web != null && await web.canGoBack()) {
+      await web.goBack();
+      return;
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _atras();
+      },
+      child: _pantalla(),
+    );
+  }
+
+  Widget _pantalla() {
     return Scaffold(
       appBar: AppBar(
+        // La X sale siempre; el atrás del celular retrocede en la página.
+        leading: IconButton(
+          tooltip: 'Cerrar',
+          icon: const Icon(Icons.close_rounded),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
         title: const Text('Shalom Pro'),
         actions: [
           IconButton(

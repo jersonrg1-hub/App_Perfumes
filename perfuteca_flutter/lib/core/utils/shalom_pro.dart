@@ -133,8 +133,11 @@ List<PropuestaShalomPro> propuestasShalomPro(
       probable: elegida != null,
     ));
   }
-  out.sort((a, b) => (b.probable ? 1 : 0) - (a.probable ? 1 : 0));
-  return out;
+  // Sin sort: List.sort no garantiza mantener el orden de la página.
+  return [
+    ...out.where((p) => p.probable),
+    ...out.where((p) => !p.probable),
+  ];
 }
 
 /// Lee la tabla de "Seguimiento de envíos" y, por cada fila, abre "Ver

@@ -57,7 +57,10 @@ Future<void> mostrarEnvioShalom(
       );
     } else {
       // "Escanear otro" solo al terminar: en tanda el siguiente se abre solo.
-      final escaneo = orden == null && r.siguiente == null;
+      // Tras una tanda de Shalom Pro no: ahí no se escaneó nada.
+      final escaneo = orden == null &&
+          r.siguiente == null &&
+          tanda?.envioActual == null;
       messenger.showSnackBar(SnackBar(
         content: Text(texto),
         backgroundColor: r.aviso ? AppColors.warning : null,
@@ -277,6 +280,12 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       _elegida = r.elegida;
       _noCoincide = r.noCoincide;
     });
+    // Orden y código ya están: solo falta la clave.
+    if (_clave.text.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _claveFocus.requestFocus();
+      });
+    }
   }
 
   /// Lee la foto [ruta] y aplica lo leído al formulario.
@@ -484,6 +493,8 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   bool get _ordenFueraDeRango {
     final o = _nroOrden.text.trim();
     if (o == _elegida?.shalomOrden?.trim()) return false;
+    // Exacta de Shalom Pro: puede ser de un envío de hace días, más baja.
+    if (o == _tanda?.envioActual?.orden) return false;
     return ordenFueraDeRango(
       orden: o,
       ultima: _ultimaOrden?.orden,
@@ -497,6 +508,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   String? get _avisoCodigo {
     final c = _codigo.text.trim();
     if (c == _elegida?.shalomCodigo?.trim()) return null;
+    if (c == _tanda?.envioActual?.codigo) return null;
     return avisoCodigoShalom(c, _leido);
   }
 

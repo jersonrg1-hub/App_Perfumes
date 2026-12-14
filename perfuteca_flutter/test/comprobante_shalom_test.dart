@@ -166,6 +166,7 @@ void main() {
       expect(m, contains('Nro. de orden: 100000001'));
       expect(m, contains('Código: K7PX'));
       expect(m, contains('Clave: 4821'));
+      expect(m, endsWith('¡Gracias por tu compra! 💜'));
     });
   });
 }

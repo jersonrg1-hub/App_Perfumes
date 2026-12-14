@@ -224,6 +224,6 @@ String mensajeShalom({
     '🔢 Nro. de orden: $nroOrden',
     '🔤 Código: $codigo',
     '🔑 Clave: $clave',
-    'Lleva tu DNI para recogerlo 💜',
+    '¡Gracias por tu compra! 💜',
   ].join('\n');
 }

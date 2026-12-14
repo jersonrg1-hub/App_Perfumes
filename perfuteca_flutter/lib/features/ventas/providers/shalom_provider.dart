@@ -251,10 +251,14 @@ class EnvioShalomNotifier extends Notifier<void> {
       ref.invalidate(pendientesProvider);
       ref.invalidate(historialProvider);
     }
-    try {
-      await ref.read(claveShalomStoreProvider).recordar(clave);
-    } catch (_) {
-      // Solo sirve para sugerir: nunca debe impedir guardar.
+    // Solo una clave nueva cuenta como "la de hoy": reenviar desde el
+    // historial un envío de otro día no debe cambiar la sugerencia.
+    if (orden.shalomClave?.trim() != clave) {
+      try {
+        await ref.read(claveShalomStoreProvider).recordar(clave);
+      } catch (_) {
+        // Solo sirve para sugerir: nunca debe impedir guardar.
+      }
     }
 
     final store = ref.read(comprobantesShalomStoreProvider);

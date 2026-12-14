@@ -28,6 +28,7 @@ Future<void> mostrarEnvioShalom(
   // Capturados antes: la tarjeta que abrió el sheet puede desmontarse.
   final messenger = ScaffoldMessenger.of(context);
   final container = ProviderScope.containerOf(context, listen: false);
+  final navigator = Navigator.of(context);
   final r = await showModalBottomSheet<_ResultadoEnvio>(
     context: context,
     isScrollControlled: true,
@@ -74,11 +75,12 @@ Future<void> mostrarEnvioShalom(
     }
   }
 
-  // El modo escaneo se abre desde la barra de Pendientes, que no se
-  // desmonta al marcar entregada; si igual se desmontó, la tanda termina.
+  // Con el context del Navigator, no el del botón: al marcar entregada la
+  // última pendiente Shalom el botón "Escanear" desaparece y la tanda se
+  // cortaría.
   final siguiente = r.siguiente;
-  if (siguiente != null && context.mounted) {
-    await mostrarEnvioShalom(context, tanda: siguiente);
+  if (siguiente != null && navigator.mounted) {
+    await mostrarEnvioShalom(navigator.context, tanda: siguiente);
   }
 }
 
@@ -610,7 +612,13 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                       : null,
                   helperStyle: const TextStyle(color: AppColors.warning),
                 ),
-                validator: validarOrdenShalom,
+                // Un número ya guardado (de antes de exigir 9 dígitos) no
+                // debe impedir reenviar el comprobante.
+                validator: (v) => v != null &&
+                        v.trim().isNotEmpty &&
+                        v.trim() == _elegida?.shalomOrden?.trim()
+                    ? null
+                    : validarOrdenShalom(v),
               ),
               const SizedBox(height: AppSpacing.md),
               TextFormField(

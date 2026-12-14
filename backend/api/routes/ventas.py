@@ -542,7 +542,10 @@ def _orden_shalom_en_otra_venta(repo: SheetsRepository, orden: str, id_venta: st
     if otras.empty:
         return None
     fila = otras.iloc[0]
-    return str(fila["ID_Compra"]).strip(), str(fila.get("Comprador", "") or "").strip()
+    comprador = fila.get("Comprador", "")
+    if pd.isna(comprador):
+        comprador = ""
+    return str(fila["ID_Compra"]).strip(), str(comprador).strip()
 
 
 @router.put(

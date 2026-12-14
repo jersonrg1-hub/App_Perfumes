@@ -17,6 +17,15 @@ from backend.core.config import (
 from backend.repositories.sheets_repository import SheetsRepository
 
 
+@pytest.fixture(autouse=True)
+def _cache_ventas_limpio():
+    # guardar_envio_shalom lee el caché de ventas (orden repetida): sin esto,
+    # un test con repo MagicMock deja un DataFrame falso para los demás.
+    deps._cache_ventas.clear()
+    yield
+    deps._cache_ventas.clear()
+
+
 def test_columnas_shalom_van_despues_de_agradecido():
     assert COL_AGRADECIDO_NUM == 14
     assert COLUMNAS_VENTAS[14:] == ["Shalom_Orden", "Shalom_Codigo", "Shalom_Clave"]

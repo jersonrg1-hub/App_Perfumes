@@ -26,13 +26,13 @@ def test_columnas_shalom_van_despues_de_agradecido():
 # ── Modelo ────────────────────────────────────────────────────────────────────
 
 def test_modelo_normaliza():
-    b = ShalomEnvioUpdate(orden=" 107514185 ", codigo=" t93w ", clave=" 4821 ", filas_sheet=[2])
-    assert (b.orden, b.codigo, b.clave) == ("107514185", "T93W", "4821")
+    b = ShalomEnvioUpdate(orden=" 100000001 ", codigo=" k7px ", clave=" 4821 ", filas_sheet=[2])
+    assert (b.orden, b.codigo, b.clave) == ("100000001", "K7PX", "4821")
 
 
 @pytest.mark.parametrize("campo", ["orden", "codigo", "clave"])
 def test_modelo_rechaza_vacios(campo):
-    datos = {"orden": "107514185", "codigo": "T93W", "clave": "4821", "filas_sheet": [2]}
+    datos = {"orden": "100000001", "codigo": "K7PX", "clave": "4821", "filas_sheet": [2]}
     datos[campo] = "   "
     with pytest.raises(ValidationError):
         ShalomEnvioUpdate(**datos)
@@ -40,27 +40,27 @@ def test_modelo_rechaza_vacios(campo):
 
 def test_modelo_orden_solo_digitos():
     with pytest.raises(ValidationError):
-        ShalomEnvioUpdate(orden="10751A185", codigo="T93W", clave="1", filas_sheet=[2])
+        ShalomEnvioUpdate(orden="10000A001", codigo="K7PX", clave="1", filas_sheet=[2])
 
 
 def test_venta_response_coacciona_a_texto():
     v = VentaResponse(
         id_compra="V1", comprador="Ana", celular="9", id_perfume="1",
-        shalom_orden=107514185, shalom_codigo=7991, shalom_clave="",
+        shalom_orden=100000001, shalom_codigo=4821, shalom_clave="",
     )
-    assert (v.shalom_orden, v.shalom_codigo, v.shalom_clave) == ("107514185", "7991", "")
+    assert (v.shalom_orden, v.shalom_codigo, v.shalom_clave) == ("100000001", "4821", "")
 
 
 # ── Repositorio: fetch_sales deja los campos como texto ──────────────────────
 
 def test_fetch_sales_campos_shalom_como_texto():
     repo = SheetsRepository.__new__(SheetsRepository)
-    datos = [{"ID_Compra": "V1", "Estado": "Pendiente", "Shalom_Orden": 107514185,
-              "Shalom_Codigo": 7991, "Shalom_Clave": ""}]
+    datos = [{"ID_Compra": "V1", "Estado": "Pendiente", "Shalom_Orden": 100000001,
+              "Shalom_Codigo": 4821, "Shalom_Clave": ""}]
     with patch.object(repo, "_leer_registros", return_value=datos):
         df = repo.fetch_sales()
-    assert df.loc[0, "Shalom_Orden"] == "107514185"
-    assert df.loc[0, "Shalom_Codigo"] == "7991"
+    assert df.loc[0, "Shalom_Orden"] == "100000001"
+    assert df.loc[0, "Shalom_Codigo"] == "4821"
     assert df.loc[0, "Shalom_Clave"] == ""
 
 
@@ -75,7 +75,7 @@ def _repo_de(id_venta):
 
 
 def _body(**kw):
-    datos = {"orden": "107514185", "codigo": "0T93", "clave": "0482", "filas_sheet": [2, 3]}
+    datos = {"orden": "100000001", "codigo": "0T93", "clave": "0482", "filas_sheet": [2, 3]}
     datos.update(kw)
     return ShalomEnvioUpdate(**datos)
 
@@ -96,10 +96,10 @@ def test_guardar_shalom_escribe_como_texto_en_todas_las_filas_y_parchea_cache():
     r = ventas_route.guardar_envio_shalom("V1", _body(), repo=repo)
 
     # Apóstrofo: USER_ENTERED guarda texto ("0482" no pierde el cero).
-    cambio = {COL_SHALOM_ORDEN_NUM: "'107514185", COL_SHALOM_CODIGO_NUM: "'0T93",
+    cambio = {COL_SHALOM_ORDEN_NUM: "'100000001", COL_SHALOM_CODIGO_NUM: "'0T93",
               COL_SHALOM_CLAVE_NUM: "'0482"}
     assert repo.update_sales_multi_batch.call_args[0][0] == [(2, cambio), (3, cambio)]
-    assert r == {"id_venta": "V1", "orden": "107514185", "codigo": "0T93", "clave": "0482"}
+    assert r == {"id_venta": "V1", "orden": "100000001", "codigo": "0T93", "clave": "0482"}
 
     cache = deps.get_ventas_cached(repo_cache)
     assert repo_cache.fetch_sales.call_count == 1

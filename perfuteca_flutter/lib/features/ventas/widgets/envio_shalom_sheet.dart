@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:perfuteca/core/errors/app_exception.dart';
 import 'package:perfuteca/core/utils/comprobante_shalom.dart';
+import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/shalom_provider.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/features/ventas/widgets/cambio_estado_snackbar.dart';
@@ -144,7 +145,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     _elegida = widget.orden;
     _tanda = widget.tanda;
     final t = _tanda;
-    if (t != null) {
+    final envio = t?.envioActual;
+    if (envio != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _aplicarEnvioPro(envio));
+    } else if (t != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _leerFoto(t.actual));
     }
     if ((widget.orden?.shalomClave ?? '').trim().isEmpty) {
@@ -209,9 +213,17 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     await _empezar(rutas);
   }
 
-  /// Una foto: se lee aquí. Varias: empieza una tanda con la primera.
+  /// Envío traído de Shalom Pro: orden y código ya vienen exactos.
+  bool get _modoPro => _tanda?.envioActual != null;
+
+  /// Una foto: se lee aquí. Varias: empieza una tanda con la primera. En
+  /// modo Shalom Pro la foto solo acompaña el mensaje: no se lee.
   Future<void> _empezar(List<String> rutas) async {
     if (rutas.isEmpty || !mounted) return;
+    if (_modoPro) {
+      setState(() => _fotoNueva = rutas.first);
+      return;
+    }
     final t = TandaShalom.desde(rutas);
     if (t != null) setState(() => _tanda = t);
     await _leerFoto(rutas.first);
@@ -240,6 +252,31 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       return;
     }
     await _empezar(rutas);
+  }
+
+  /// Llena el formulario con un envío de Shalom Pro y busca su venta, igual
+  /// que con una foto leída pero sin OCR.
+  void _aplicarEnvioPro(EnvioShalomPro envio) {
+    if (!mounted) return;
+    final leido = envio.comoComprobante;
+    final r = aplicarLectura(
+      leido: leido,
+      leidoAnterior: null,
+      ordenActual: _nroOrden.text,
+      codigoActual: _codigo.text,
+      ordenFija: widget.orden,
+      pendientes: _pendientesShalom(ref.read(pendientesAgrupadosProvider)),
+      candidatasPrevias: _candidatas,
+      elegidaPrevia: _elegida,
+    );
+    setState(() {
+      _leido = leido;
+      _nroOrden.text = r.orden;
+      _codigo.text = r.codigo;
+      _candidatas = r.candidatas;
+      _elegida = r.elegida;
+      _noCoincide = r.noCoincide;
+    });
   }
 
   /// Lee la foto [ruta] y aplica lo leído al formulario.
@@ -547,7 +584,8 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               Text(
                 _tanda == null
                     ? 'Comprobante Shalom'
-                    : 'Comprobante Shalom · ${_tanda!.numero} de ${_tanda!.total}',
+                    : '${_modoPro ? 'Shalom Pro' : 'Comprobante Shalom'} · '
+                        '${_tanda!.numero} de ${_tanda!.total}',
                 style: AppTextStyles.heading2,
               ),
               if (widget.orden != null) ...[
@@ -567,8 +605,18 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               FilledButton.tonalIcon(
                 onPressed: ocupado ? null : _escanearDocumento,
                 icon: const Icon(Icons.document_scanner_outlined, size: 18),
-                label: Text(foto == null ? 'Escanear voucher' : 'Escanear otro voucher'),
+                label: Text(_modoPro
+                    ? (foto == null ? 'Foto del voucher (opcional)' : 'Cambiar foto')
+                    : (foto == null ? 'Escanear voucher' : 'Escanear otro voucher')),
               ),
+              if (_modoPro) ...[
+                const SizedBox(height: AppSpacing.xs),
+                const Text(
+                  'Orden y código vienen de Shalom Pro. La foto solo acompaña '
+                  'el mensaje a la clienta.',
+                  style: AppTextStyles.bodySmall,
+                ),
+              ],
               const SizedBox(height: AppSpacing.sm),
               Row(
                 children: [

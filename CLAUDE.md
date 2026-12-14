@@ -13,6 +13,7 @@ Dos proyectos independientes, cada uno con su propio `CLAUDE.md` — léelo ante
 ├── pythonProject/        # Backend FastAPI — ver pythonProject/CLAUDE.md
 │   └── backend/           # Python puro, sin streamlit/st.*
 ├── perfuteca_flutter/    # App Flutter (Android) — ver perfuteca_flutter/CLAUDE.md
+├── herramientas/         # respaldo_sheets.gs: Apps Script de respaldo semanal de la hoja (instalado en la hoja, no en la app)
 ├── ARCHITECTURE.md        # Detalle estructura de carpetas + caché/escala del backend
 └── PRODUCT.md             # Producto, marca, tono, principios de diseño
 ```

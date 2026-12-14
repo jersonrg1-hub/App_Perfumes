@@ -72,6 +72,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
 
     messenger.showSnackBar(SnackBar(
       duration: const Duration(seconds: 8),
+      persist: false,
       content: Text(fallidas.isEmpty
           ? '${ok.length} venta${ok.length != 1 ? 's' : ''} omitida${ok.length != 1 ? 's' : ''}'
           : '${ok.length} omitidas · ${fallidas.length} con error'),
@@ -287,6 +288,7 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
       // mientras la usuaria está dentro de WhatsApp, y debe seguir ahí al
       // volver para poder deshacer si no llegó a enviar el mensaje.
       duration: const Duration(seconds: 8),
+      persist: false,
       content: Text(valor == 'Enviado'
           ? 'Agradecimiento enviado · #${orden.idCompra}'
           : 'Omitido · #${orden.idCompra}'),

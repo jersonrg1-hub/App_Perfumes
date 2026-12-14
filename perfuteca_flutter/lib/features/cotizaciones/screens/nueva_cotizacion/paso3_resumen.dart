@@ -65,6 +65,7 @@ class _Paso3State extends ConsumerState<_Paso3> {
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
           content: Text('${item.perfume.nombre} eliminado'),
+          persist: false,
           action: SnackBarAction(
             label: 'Deshacer',
             onPressed: notifier.deshacerUltimoQuitado,

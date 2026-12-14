@@ -28,6 +28,9 @@ void cambiarEstadoConDeshacer({
   messenger
       .showSnackBar(SnackBar(
         duration: const Duration(seconds: 6),
+        // Flutter ≥3.29: con action, persist es true por defecto y el
+        // snackbar nunca se cierra solo → .closed no llega y el API no se llama.
+        persist: false,
         content: Text(texto ??
             '${entregado ? 'Entregada' : 'Anulada'} · '
                     '#${orden.idCompra} ${orden.comprador ?? ''}'

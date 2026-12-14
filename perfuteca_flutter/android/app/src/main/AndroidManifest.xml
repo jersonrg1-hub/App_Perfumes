@@ -1,10 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- enableOnBackInvokedCallback="false": con back predictivo, Android solo
+         entrega "atrás" a Flutter si Flutter avisó que puede manejarlo; tras
+         volver del escáner/cámara (sheet Shalom) ese aviso se perdía y atrás
+         minimizaba la app en vez de cerrar el sheet. Así atrás siempre pasa
+         por Flutter, que decide (cerrar sheet/ruta o salir). -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Perfuteca"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:enableOnBackInvokedCallback="true"
+        android:enableOnBackInvokedCallback="false"
         android:largeHeap="true">
         <activity
             android:name=".MainActivity"

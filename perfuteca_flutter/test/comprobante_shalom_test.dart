@@ -224,6 +224,93 @@ void main() {
     });
   });
 
+  group('aplicarLectura', () {
+    final ana = parsearComprobanteShalom(_ana);
+    final pendientes = [
+      _orden('V464', 'Carmen Ruiz', 'Chorrillos'),
+      _orden('V465', 'Ana Lucía Salazar Vega', 'Cañete San Vicente'),
+    ];
+
+    test('escaneo: llena campos y elige la venta', () {
+      final r = aplicarLectura(
+        leido: ana,
+        leidoAnterior: null,
+        ordenActual: '',
+        codigoActual: '',
+        ordenFija: null,
+        pendientes: pendientes,
+        candidatasPrevias: null,
+        elegidaPrevia: null,
+      );
+      expect((r.orden, r.codigo), ('100000001', 'K7PX'));
+      expect(r.elegida?.idCompra, 'V465');
+      expect(r.candidatas, isNotNull);
+      expect(r.noCoincide, isFalse);
+    });
+
+    test('foto ilegible tras una leída: borra lo de la foto y la venta', () {
+      final r = aplicarLectura(
+        leido: null,
+        leidoAnterior: ana,
+        ordenActual: '100000001',
+        codigoActual: 'K7PX',
+        ordenFija: null,
+        pendientes: pendientes,
+        candidatasPrevias: candidatasShalom(ana, pendientes),
+        elegidaPrevia: pendientes[1],
+      );
+      expect((r.orden, r.codigo), ('', ''));
+      expect(r.elegida, isNull);
+      expect(r.candidatas, isNull);
+    });
+
+    test('foto ilegible sin lectura previa: respeta la elegida a mano', () {
+      final r = aplicarLectura(
+        leido: null,
+        leidoAnterior: null,
+        ordenActual: '',
+        codigoActual: '',
+        ordenFija: null,
+        pendientes: pendientes,
+        candidatasPrevias: null,
+        elegidaPrevia: pendientes[0],
+      );
+      expect(r.elegida?.idCompra, 'V464');
+    });
+
+    test('venta fija de otra persona: avisa y no cambia la venta', () {
+      final fija = _orden('V2', 'Rocío Torres', 'Manchay');
+      final r = aplicarLectura(
+        leido: ana,
+        leidoAnterior: null,
+        ordenActual: '',
+        codigoActual: '',
+        ordenFija: fija,
+        pendientes: pendientes,
+        candidatasPrevias: null,
+        elegidaPrevia: fija,
+      );
+      expect(r.noCoincide, isTrue);
+      expect(r.elegida, same(fija));
+      expect(r.candidatas, isNull);
+    });
+  });
+
+  test('código: exactamente 4 letras o números', () {
+    expect(validarCodigoShalom('K7PX'), isNull);
+    expect(validarCodigoShalom(' k7px '), isNull);
+    expect(validarCodigoShalom('4821'), isNull);
+    expect(validarCodigoShalom(''), isNotNull);
+    expect(validarCodigoShalom('K7P'), isNotNull);
+    expect(validarCodigoShalom('K7PX1'), isNotNull);
+    expect(validarCodigoShalom('K7-X'), isNotNull);
+  });
+
+  test('OCR: código con más de 4 caracteres pegados no se toma', () {
+    final c = parsearComprobanteShalom('NRO. ORDEN: 100000005 CÓDIGO: K7PXQ1');
+    expect(c.codigo, isEmpty);
+  });
+
   test('clave: exactamente 4 números', () {
     expect(validarClaveShalom('0482'), isNull);
     expect(validarClaveShalom(' 4821 '), isNull);

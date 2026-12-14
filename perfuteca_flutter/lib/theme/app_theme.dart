@@ -57,6 +57,18 @@ abstract class AppTheme {
       ),
     ),
 
+    // Botones con borde: terracota (sin tema salían con borde negro).
+    // Los que traen su propio estilo (Anular, comunidad) lo mantienen.
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.primaryDark,
+        side: const BorderSide(color: AppColors.primaryLight),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        ),
+      ),
+    ),
+
     // Search bar
     searchBarTheme: SearchBarThemeData(
       backgroundColor: WidgetStateProperty.all(AppColors.surfaceVariant),

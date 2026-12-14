@@ -15,105 +15,124 @@ class PerfumeCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final config = ref.watch(appConfigProvider).valueOrNull ??
-        AppConfigModel.defaults();
+    final config =
+        ref.watch(appConfigProvider).valueOrNull ?? AppConfigModel.defaults();
     final (:esCritico, :esBajo) = perfume.stockEstado(config);
     return Material(
-      color:        AppColors.surface,
+      color: AppColors.surface,
       borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
       clipBehavior: Clip.antiAlias,
-      elevation:    3,
-      shadowColor:  AppColors.primary.withValues(alpha: 0.12),
+      elevation: 3,
+      shadowColor: AppColors.primary.withValues(alpha: 0.12),
       child: InkWell(
         onTap: () => context.push('/catalogo/${perfume.idPerfume}'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ── Imagen con overlays ──────────────────────────────────────
-              Expanded(
-                flex: 11,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    PerfumeImage(
-                      imageUrl: perfume.imageUrl,
-                      marca:    perfume.marca,
-                      width: double.infinity,
-                      height: double.infinity,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(AppSpacing.radiusLg),
-                      ),
+          children: [
+            // ── Imagen con overlays ──────────────────────────────────────
+            Expanded(
+              flex: 11,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  PerfumeImage(
+                    imageUrl: perfume.imageUrl,
+                    marca: perfume.marca,
+                    width: double.infinity,
+                    height: double.infinity,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(AppSpacing.radiusLg),
                     ),
-                    // Gradiente inferior para legibilidad de la marca
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(AppSpacing.radiusLg),
-                          ),
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [0.55, 1.0],
-                            colors: [
-                              Colors.transparent,
-                              AppColors.textPrimary.withValues(alpha: 0.55),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Marca en overlay
-                    Positioned(
-                      bottom: AppSpacing.sm,
-                      left: AppSpacing.sm,
-                      right: AppSpacing.sm,
-                      child: Text(
-                        perfume.marca.toUpperCase(),
-                        style: AppTextStyles.marca.copyWith(
-                          color: Colors.white,
-                          fontSize: 9,
-                          letterSpacing: 1,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    // Badge de stock
-                    if (esCritico || esBajo)
-                      Positioned(
-                        top: AppSpacing.sm,
-                        right: AppSpacing.sm,
-                        child: _StockBadge(esCritico: esCritico),
-                      ),
-                  ],
-                ),
-              ),
-
-              // ── Info ─────────────────────────────────────────────────────
-              Expanded(
-                flex: 7,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.sm, 8, AppSpacing.sm, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        perfume.nombre,
-                        style: AppTextStyles.perfumeName.copyWith(fontSize: 13),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const Spacer(),
-                      _PrecioChips(perfume: perfume),
-                    ],
                   ),
-                ),
+                  // Gradiente inferior para legibilidad de la marca
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(AppSpacing.radiusLg),
+                        ),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0.55, 1.0],
+                          colors: [
+                            Colors.transparent,
+                            AppColors.textPrimary.withValues(alpha: 0.55),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Marca en overlay
+                  Positioned(
+                    bottom: AppSpacing.sm,
+                    left: AppSpacing.sm,
+                    right: AppSpacing.sm,
+                    child: Text(
+                      perfume.marca.toUpperCase(),
+                      style: AppTextStyles.marca.copyWith(
+                        color: Colors.white,
+                        fontSize: 9,
+                        letterSpacing: 1,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  // Badge de stock
+                  if (esCritico || esBajo)
+                    Positioned(
+                      top: AppSpacing.sm,
+                      right: AppSpacing.sm,
+                      child: _StockBadge(esCritico: esCritico),
+                    ),
+                ],
               ),
-            ],
-          ),
+            ),
+
+            // ── Info ─────────────────────────────────────────────────────
+            // Toma la altura que necesita y la imagen se queda con el
+            // resto: con una proporción fija (antes flex 7) un nombre de
+            // 2 líneas cortaba los chips de ml.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.sm, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Nombre(perfume.nombre),
+                  const SizedBox(height: AppSpacing.xs),
+                  _PrecioChips(perfume: perfume),
+                ],
+              ),
+            ),
+          ],
         ),
+      ),
+    );
+  }
+}
+
+// ── Nombre ─────────────────────────────────────────────────────────────────────
+
+/// Nombre del perfume, siempre con alto de 2 líneas: así todas las tarjetas
+/// de una fila tienen la imagen del mismo tamaño, sea el nombre corto o
+/// largo.
+class _Nombre extends StatelessWidget {
+  const _Nombre(this.nombre);
+  final String nombre;
+
+  @override
+  Widget build(BuildContext context) {
+    final estilo = AppTextStyles.perfumeName.copyWith(fontSize: 13);
+    return Stack(
+      children: [
+        // Reserva el alto de 2 líneas con el tamaño de letra del celular.
+        Opacity(opacity: 0, child: Text('A\nA', style: estilo, maxLines: 2)),
+        Text(nombre,
+            style: estilo, maxLines: 2, overflow: TextOverflow.ellipsis),
+      ],
     );
   }
 }
@@ -129,7 +148,8 @@ class _StockBadge extends StatelessWidget {
     final color = esCritico ? AppColors.stockCritical : AppColors.stockLow;
     final label = esCritico ? '¡Último stock!' : 'Stock bajo';
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: 3),
+      padding:
+          const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: 3),
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
@@ -166,46 +186,52 @@ class _PrecioChips extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Precio principal
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            if (tieneVarios)
+        // Precio principal: se achica antes que salirse con letra grande.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              if (tieneVarios)
+                Text(
+                  'desde ',
+                  style: AppTextStyles.priceLabel.copyWith(
+                    fontSize: 9,
+                    color: AppColors.textMuted,
+                  ),
+                ),
               Text(
-                'desde ',
-                style: AppTextStyles.priceLabel.copyWith(
-                  fontSize: 9,
-                  color: AppColors.textMuted,
+                'S/ ${minPrecio.toStringAsFixed(2)}',
+                style: AppTextStyles.price.copyWith(
+                  fontSize: 13,
+                  color: AppColors.primaryDark,
                 ),
               ),
-            Text(
-              'S/ ${minPrecio.toStringAsFixed(2)}',
-              style: AppTextStyles.price.copyWith(
-                fontSize: 13,
-                color: AppColors.primaryDark,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
-        // Chips de ml disponibles
+        // Chips de ml disponibles: bajan de línea si no caben.
         const SizedBox(height: 3),
-        Row(
-          children: precios.entries.map((e) => Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.xs),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppColors.primaryPale,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-                border: Border.all(color: AppColors.primaryLight),
-              ),
-              child: Text(
-                '${e.key}ml',
-                style: AppTextStyles.priceLabel.copyWith(fontSize: 8),
-              ),
-            ),
-          )).toList(),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: precios.entries
+              .map((e) => Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryPale,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                      border: Border.all(color: AppColors.primaryLight),
+                    ),
+                    child: Text(
+                      '${e.key}ml',
+                      style: AppTextStyles.priceLabel.copyWith(fontSize: 8),
+                    ),
+                  ))
+              .toList(),
         ),
       ],
     );

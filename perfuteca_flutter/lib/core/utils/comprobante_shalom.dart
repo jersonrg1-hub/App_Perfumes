@@ -235,6 +235,19 @@ String _normalizar(String s) {
 
 String _unirEspacios(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
+// ── Clave ─────────────────────────────────────────────────────────────────────
+
+/// La clave de Shalom son siempre 4 números.
+const largoClaveShalom = 4;
+
+/// Validador del campo clave: null si es válida.
+String? validarClaveShalom(String? v) {
+  final c = (v ?? '').trim();
+  if (c.isEmpty) return 'Escribe la clave';
+  if (!RegExp(r'^\d{4}$').hasMatch(c)) return 'La clave son 4 números';
+  return null;
+}
+
 // ── Mensaje para la clienta ───────────────────────────────────────────────────
 
 /// Texto que acompaña la foto del comprobante por WhatsApp. La agencia es la

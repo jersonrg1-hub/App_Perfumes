@@ -128,7 +128,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     final orden = _elegida!;
     final nroOrden = _nroOrden.text.trim();
     final codigo = _codigo.text.trim().toUpperCase();
-    final clave = _clave.text.trim().toUpperCase();
+    final clave = _clave.text.trim();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _guardando = true);
@@ -346,16 +346,19 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               TextFormField(
                 controller: _clave,
                 enabled: !ocupado,
-                textCapitalization: TextCapitalization.characters,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(largoClaveShalom),
+                ],
                 textInputAction: TextInputAction.done,
                 style: AppTextStyles.priceLg.copyWith(letterSpacing: 4),
                 decoration: const InputDecoration(
-                  labelText: 'Clave',
+                  labelText: 'Clave (4 números)',
                   prefixIcon: Icon(Icons.key_rounded),
                   helperText: 'La clave secreta para recoger: no sale en el comprobante',
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Escribe la clave' : null,
+                validator: validarClaveShalom,
               ),
               const SizedBox(height: AppSpacing.xl),
 

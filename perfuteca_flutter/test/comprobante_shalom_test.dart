@@ -201,6 +201,14 @@ void main() {
     });
   });
 
+  test('clave: exactamente 4 números', () {
+    expect(validarClaveShalom('0482'), isNull);
+    expect(validarClaveShalom(' 4821 '), isNull);
+    expect(validarClaveShalom(''), isNotNull);
+    expect(validarClaveShalom('482'), isNotNull);
+    expect(validarClaveShalom('48A1'), isNotNull);
+  });
+
   group('mensajeShalom', () {
     test('saluda por el primer nombre y usa la agencia guardada', () {
       final m = mensajeShalom(

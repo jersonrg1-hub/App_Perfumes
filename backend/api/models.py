@@ -278,7 +278,7 @@ class ShalomEnvioUpdate(BaseModel):
     """Body para PUT /ventas/{id}/shalom. Orden y código salen del
     comprobante (lectura en Flutter); la clave la escribe la usuaria."""
     orden: str = Field(..., description="Nro. de orden, solo dígitos")
-    codigo: str = Field(..., description="Código del comprobante")
+    codigo: str = Field(..., description="Código del comprobante: 4 letras y/o números")
     clave: str = Field(..., description="Clave secreta para recoger el envío")
     filas_sheet: list[FilaSheet] = Field(
         ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
@@ -297,6 +297,14 @@ class ShalomEnvioUpdate(BaseModel):
     def _solo_digitos(cls, v: str) -> str:
         if not v.isdigit():
             raise ValueError("el Nro. de orden solo lleva números")
+        return v
+
+    @field_validator("codigo")
+    @classmethod
+    def _codigo_4_caracteres(cls, v: str) -> str:
+        # El código del comprobante son siempre 4 letras y/o números.
+        if not re.fullmatch(r"[A-Z0-9]{4}", v):
+            raise ValueError("el código son 4 letras o números")
         return v
 
     @field_validator("clave")

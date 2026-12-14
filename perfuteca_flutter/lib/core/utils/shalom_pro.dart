@@ -55,27 +55,66 @@ class EnvioShalomPro {
       );
 }
 
-/// Interpreta el JSON de [jsLeerShalomPro]. Descarta filas sin orden de 9
-/// dígitos o sin código de 4 caracteres. JSON inválido: lista vacía.
-List<EnvioShalomPro> enviosDeShalomPro(String? json) {
-  if (json == null || json.trim().isEmpty) return const [];
+/// Lo que devolvió [jsLeerShalomPro], ya interpretado.
+class LecturaShalomPro {
+  const LecturaShalomPro({
+    this.envios = const [],
+    this.filas = 0,
+    this.sesionCerrada = false,
+    this.conDetalle = 0,
+  });
+
+  final List<EnvioShalomPro> envios;
+
+  /// Filas o tarjetas de envío que había en la página. Si hay filas pero
+  /// ningún envío válido, Shalom cambió su página.
+  final int filas;
+
+  /// La página pedía iniciar sesión.
+  final bool sesionCerrada;
+
+  /// Envíos a los que se pudo abrir "Ver detalle" (celular y destino).
+  final int conDetalle;
+}
+
+/// Interpreta el JSON de [jsLeerShalomPro]: `{sesion, filas, envios: [...]}`
+/// (o solo la lista). Descarta envíos sin orden de 9 dígitos o sin código de
+/// 4 caracteres: nunca adivina. JSON inválido: lectura vacía.
+LecturaShalomPro lecturaDeShalomPro(String? json) {
+  if (json == null || json.trim().isEmpty) return const LecturaShalomPro();
   final Object? datos;
   try {
     datos = jsonDecode(json);
   } on FormatException {
-    return const [];
+    return const LecturaShalomPro();
   }
-  if (datos is! List) return const [];
+  final Object? lista;
+  var filas = 0;
+  var sesionCerrada = false;
+  if (datos is Map) {
+    lista = datos['envios'];
+    filas = datos['filas'] is int ? datos['filas'] as int : 0;
+    sesionCerrada = datos['sesion'] == false;
+  } else {
+    lista = datos;
+  }
+  if (lista is! List) {
+    return LecturaShalomPro(filas: filas, sesionCerrada: sesionCerrada);
+  }
+  if (datos is List) filas = lista.length;
+
   String campo(Map m, String k) =>
       (m[k] ?? '').toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   final vistos = <String>{};
   final envios = <EnvioShalomPro>[];
-  for (final d in datos) {
+  var conDetalle = 0;
+  for (final d in lista) {
     if (d is! Map) continue;
-    final orden = campo(d, 'orden').replaceAll(' ', '');
-    final codigo = campo(d, 'codigo').replaceAll(' ', '').toUpperCase();
+    final orden = _ordenDe(campo(d, 'orden'));
+    final codigo = _codigoDe(campo(d, 'codigo'));
     if (validarOrdenShalom(orden) != null || validarCodigoShalom(codigo) != null) continue;
     if (!vistos.add(orden)) continue;
+    if (campo(d, 'celular').isNotEmpty || campo(d, 'destino').isNotEmpty) conDetalle++;
     envios.add(EnvioShalomPro(
       orden: orden,
       codigo: codigo,
@@ -87,7 +126,58 @@ List<EnvioShalomPro> enviosDeShalomPro(String? json) {
       fecha: campo(d, 'fecha'),
     ));
   }
-  return envios;
+  return LecturaShalomPro(
+    envios: envios,
+    filas: filas,
+    sesionCerrada: sesionCerrada,
+    conDetalle: conDetalle,
+  );
+}
+
+/// Qué decir cuando la lectura no trajo ningún envío. [fallo]: el JS no
+/// terminó (error o más de 2 minutos).
+String mensajeLecturaVacia(
+  LecturaShalomPro l, {
+  required bool enSeguimiento,
+  bool fallo = false,
+}) {
+  if (l.sesionCerrada) {
+    return 'Shalom Pro pide iniciar sesión. Entra con tu cuenta y vuelve a '
+        'tocar "Leer envíos".';
+  }
+  if (l.filas > 0) {
+    return 'Vi ${l.filas} envíos pero no pude leer su orden y código: Shalom '
+        'cambió su página. Mientras tanto usa "Escanear".';
+  }
+  if (fallo) {
+    return 'No pude leer la página. Recárgala y vuelve a intentar; si sigue '
+        'igual, usa "Escanear".';
+  }
+  if (!enSeguimiento) {
+    return 'Abre "Seguimiento de envíos" (botón del camión arriba) y vuelve '
+        'a tocar "Leer envíos".';
+  }
+  return 'No hay envíos en Seguimiento de envíos.';
+}
+
+/// Solo los envíos de [lecturaDeShalomPro].
+List<EnvioShalomPro> enviosDeShalomPro(String? json) =>
+    lecturaDeShalomPro(json).envios;
+
+/// La orden de un texto como "N° Orden: 123456789": exactamente 9 dígitos
+/// seguidos; si no los hay, el texto tal cual (y no pasará la validación).
+String _ordenDe(String t) {
+  final s = t.replaceAll(' ', '');
+  return RegExp(r'(?<!\d)\d{9}(?!\d)').firstMatch(s)?.group(0) ?? s;
+}
+
+/// El código de un texto como "Cód: 4K7P": los 4 últimos caracteres si son
+/// letras o números; si no, el texto tal cual (y no pasará la validación).
+String _codigoDe(String t) {
+  final s = t.replaceAll(' ', '').toUpperCase();
+  if (s.length == 4) return s;
+  final m = RegExp(r'[:.]([A-Z0-9]{4})$').firstMatch(s);
+  return m?.group(1) ?? s;
 }
 
 /// Un envío de Shalom Pro con la venta pendiente que más se le parece.
@@ -140,36 +230,90 @@ List<PropuestaShalomPro> propuestasShalomPro(
   ];
 }
 
-/// Lee la tabla de "Seguimiento de envíos" y, por cada fila, abre "Ver
-/// detalle" para sacar celular y destino. Devuelve un JSON con una lista de
-/// {estado, orden, codigo, nombre, dni, fecha, celular, destino}. Para
-/// `callAsyncJavaScript`: el cuerpo de una función async.
+/// Lee "Seguimiento de envíos": la tabla de escritorio (`.shipment-row`) y,
+/// si no está, las tarjetas de celular (`.shipment-card`); las dos vistas
+/// están siempre en la página y una va oculta. Por cada envío abre "Ver
+/// detalle" para sacar celular y destino, con tope de tiempo: sin detalle
+/// solo se pierde ayuda para elegir la venta, nunca orden ni código.
+///
+/// Devuelve `{sesion, vista, filas, envios: [{estado, orden, codigo, nombre,
+/// dni, fecha, celular, destino}]}`. Para `callAsyncJavaScript`: el cuerpo de
+/// una función async. Nunca rellena orden o código con texto suelto de la
+/// página: si no los encuentra en su sitio, ese envío no sale.
 const jsLeerShalomPro = r'''
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
-const texto = (el) => ((el && el.innerText) || '').trim();
+// innerText de lo oculto (display:none) devuelve vacío en algunos WebView:
+// textContent siempre trae el texto.
+const texto = (el) => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
 const hijos = (el) => (el ? [...el.children].map(texto) : []);
-const filas = [...document.querySelectorAll('.shipment-row')];
-const out = [];
-for (const r of filas) {
-  const rec = hijos(r.querySelector('.recipient-info'));
-  const cont = hijos(r.querySelector('.content-info'));
-  const e = {
-    estado: texto(r.querySelector('.col-status')),
-    orden: texto(r.querySelector('.order-number')),
-    codigo: texto(r.querySelector('.code-value')),
-    nombre: rec[0] || '',
-    dni: (rec[1] || '').replace(/^\D*/, ''),
-    fecha: cont[1] || '',
-    celular: '',
-    destino: '',
-  };
-  const ver = r.querySelector('.link-detail');
-  if (ver && e.orden) {
-    ver.click();
-    for (let i = 0; i < 30; i++) {
+const pideSesion = () => !!document.querySelector('input[type="password"]');
+
+// Vue trae los envíos después de abrir la página: esperar hasta ~8 s.
+let filas = [];
+let tarjetas = [];
+for (let i = 0; i < 40; i++) {
+  filas = [...document.querySelectorAll('.shipment-row')];
+  tarjetas = [...document.querySelectorAll('.shipment-card')];
+  if (filas.length || tarjetas.length) break;
+  if (pideSesion()) return JSON.stringify({ sesion: false, filas: 0, envios: [] });
+  await esperar(200);
+}
+
+const envios = [];
+let vista = 'ninguna';
+if (filas.length) {
+  vista = 'tabla';
+  for (const r of filas) {
+    const rec = hijos(r.querySelector('.recipient-info'));
+    const cont = hijos(r.querySelector('.content-info'));
+    envios.push({
+      estado: texto(r.querySelector('.col-status')),
+      orden: texto(r.querySelector('.order-number')),
+      codigo: texto(r.querySelector('.code-value')),
+      nombre: rec[0] || '',
+      dni: (rec[1] || '').replace(/^\D*/, ''),
+      fecha: cont[1] || '',
+      celular: '',
+      destino: '',
+      ver: r.querySelector('.link-detail'),
+    });
+  }
+} else if (tarjetas.length) {
+  vista = 'tarjetas';
+  for (const c of tarjetas) {
+    const rec = hijos(c.querySelector('.shipment-card__recipient'));
+    envios.push({
+      estado: texto(c.querySelector('.shipment-card__status-pill')).replace(/^Estado:\s*/i, ''),
+      orden: texto(c.querySelector('.shipment-card__order-label:not(.shipment-card__order-label--code) strong')),
+      codigo: texto(c.querySelector('.shipment-card__order-label--code strong')),
+      nombre: rec[0] || '',
+      dni: (rec[1] || '').replace(/^\D*/, ''),
+      fecha: texto(c.querySelector('.shipment-card__date')),
+      celular: '',
+      destino: '',
+      ver: null,
+    });
+  }
+}
+
+// "Ver detalle": como mucho 60 s en total; si los 2 primeros no abren (o
+// 3 seguidos), se deja (la página cambió) y se devuelve lo de la tabla.
+const inicio = Date.now();
+let fallidos = 0;
+let seguidos = 0;
+let abiertos = 0;
+for (const e of envios) {
+  if (!e.ver || !e.orden || Date.now() - inicio > 60000) continue;
+  if ((fallidos >= 2 && abiertos === 0) || seguidos >= 3) break;
+  try {
+    e.ver.click();
+    let ok = false;
+    for (let i = 0; i < 30 && !ok; i++) {
       await esperar(150);
       const d = document.querySelector('.drawer__content');
+      // Solo el panel de ESTE envío: el anterior pudo quedar abierto.
       if (d && texto(d).includes(e.orden)) {
+        ok = true;
         for (const f of d.querySelectorAll('.drawer__inline-field')) {
           if (/CEL/i.test(texto(f.querySelector('.drawer__label-medium')))) {
             e.celular = texto(f.querySelector('.drawer__text-medium'));
@@ -180,14 +324,31 @@ for (const r of filas) {
             e.destino = [...f.querySelectorAll('.drawer__field-content')].map(texto).join(' / ');
           }
         }
-        break;
       }
+    }
+    if (ok) {
+      abiertos++;
+      seguidos = 0;
+    } else {
+      fallidos++;
+      seguidos++;
     }
     const cerrar = document.querySelector('.drawer__close-btn');
     if (cerrar) cerrar.click();
-    await esperar(250);
+    // Esperar a que el panel se vaya antes de abrir el siguiente.
+    for (let i = 0; i < 10 && document.querySelector('.drawer__content'); i++) {
+      await esperar(150);
+    }
+  } catch (_) {
+    fallidos++;
+    seguidos++;
   }
-  out.push(e);
 }
-return JSON.stringify(out);
+
+return JSON.stringify({
+  sesion: !pideSesion(),
+  vista,
+  filas: envios.length,
+  envios: envios.map(({ ver, ...e }) => e),
+});
 ''';

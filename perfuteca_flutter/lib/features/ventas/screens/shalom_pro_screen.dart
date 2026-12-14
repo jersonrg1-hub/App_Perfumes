@@ -47,12 +47,18 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     final web = _web;
     if (web == null || _leyendo) return;
     setState(() => _leyendo = true);
-    List<EnvioShalomPro> envios;
+    LecturaShalomPro lectura;
+    var fallo = false;
     try {
-      final r = await web.callAsyncJavaScript(functionBody: jsLeerShalomPro);
-      envios = enviosDeShalomPro(r?.value?.toString());
+      // Tope: "Ver detalle" ya se corta a los 60 s dentro de la página.
+      final r = await web
+          .callAsyncJavaScript(functionBody: jsLeerShalomPro)
+          .timeout(const Duration(seconds: 120));
+      lectura = lecturaDeShalomPro(r?.value?.toString());
+      fallo = r?.error != null;
     } catch (_) {
-      envios = const [];
+      lectura = const LecturaShalomPro();
+      fallo = true;
     }
     final guardadas = await ref
         .refresh(ordenesShalomYaGuardadasProvider.future)
@@ -60,11 +66,13 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     if (!mounted) return;
     setState(() => _leyendo = false);
 
+    final envios = lectura.envios;
     if (envios.isEmpty) {
-      _aviso(_enSeguimiento
-          ? 'No encontré envíos en la página. Si Shalom cambió su página, '
-              'usa "Escanear comprobante".'
-          : 'Inicia sesión y abre "Seguimiento de envíos".');
+      _aviso(mensajeLecturaVacia(
+        lectura,
+        enSeguimiento: _enSeguimiento,
+        fallo: fallo,
+      ));
       return;
     }
     final pendientes = ref
@@ -78,7 +86,9 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       ordenesGuardadas: guardadas,
     );
     if (propuestas.isEmpty) {
-      _aviso('Los ${envios.length} envíos de Shalom Pro ya están guardados.');
+      _aviso(envios.length == 1
+          ? 'Leí 1 envío en Shalom Pro y ya está guardado.'
+          : 'Leí ${envios.length} envíos en Shalom Pro y ya están todos guardados.');
       return;
     }
     final elegidos = await showModalBottomSheet<List<EnvioShalomPro>>(
@@ -181,13 +191,15 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
               child: SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: _enSeguimiento && !_leyendo ? _leer : null,
+                  // Siempre activo: si Shalom cambia la dirección de la
+                  // página, la lectura sigue funcionando y el aviso orienta.
+                  onPressed: _leyendo ? null : _leer,
                   icon: const Icon(Icons.download_rounded, size: 18),
                   label: Text(_leyendo
                       ? 'Leyendo envíos…'
                       : _enSeguimiento
                           ? 'Leer envíos'
-                          : 'Inicia sesión y abre Seguimiento de envíos'),
+                          : 'Leer envíos (abre Seguimiento de envíos)'),
                 ),
               ),
             ),

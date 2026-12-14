@@ -68,6 +68,54 @@ void main() {
       expect(enviosDeShalomPro('{"a":1}'), isEmpty);
     });
 
+    test('limpia "N° Orden:" y "Cód:" (vista de tarjetas) sin adivinar', () {
+      final e = enviosDeShalomPro(jsonEncode([
+        _fila('N° Orden: 107000004', 'Cód: hwjk', 'Con rótulos'),
+        // 10 dígitos: no se recorta a 9.
+        _fila('1070000051', 'NHJH', 'Orden larga'),
+        // Rótulo sin código: no se inventa uno con las letras del rótulo.
+        _fila('107000006', 'Cód:', 'Sin código'),
+      ]));
+      expect(e.map((x) => (x.orden, x.codigo)), [('107000004', 'HWJK')]);
+    });
+  });
+
+  group('lecturaDeShalomPro', () {
+    test('formato con datos de la página', () {
+      final l = lecturaDeShalomPro(jsonEncode({
+        'sesion': true,
+        'vista': 'tabla',
+        'filas': 3,
+        'envios': [
+          _fila('107000001', 'JPWW', 'Ana', celular: '911111111'),
+          _fila('107000002', 'NHJH', 'Bea'),
+          _fila('', '', 'Sin datos'),
+        ],
+      }));
+      expect(l.envios, hasLength(2));
+      expect(l.filas, 3);
+      expect(l.conDetalle, 1);
+      expect(l.sesionCerrada, isFalse);
+    });
+
+    test('sesión cerrada', () {
+      final l = lecturaDeShalomPro('{"sesion":false,"filas":0,"envios":[]}');
+      expect(l.sesionCerrada, isTrue);
+      expect(mensajeLecturaVacia(l, enSeguimiento: true), contains('iniciar sesión'));
+    });
+
+    test('mensajes cuando no se leyó ningún envío', () {
+      const cambio = LecturaShalomPro(filas: 4);
+      expect(mensajeLecturaVacia(cambio, enSeguimiento: true),
+          contains('Shalom cambió su página'));
+      expect(mensajeLecturaVacia(const LecturaShalomPro(), enSeguimiento: true, fallo: true),
+          contains('Recárgala'));
+      expect(mensajeLecturaVacia(const LecturaShalomPro(), enSeguimiento: false),
+          contains('Abre "Seguimiento de envíos"'));
+      expect(mensajeLecturaVacia(const LecturaShalomPro(), enSeguimiento: true),
+          'No hay envíos en Seguimiento de envíos.');
+    });
+
     test('como comprobante: orden y código ya confirmados', () {
       const e = EnvioShalomPro(orden: '107000004', codigo: '9KJ3', nombre: 'Rosa');
       final c = e.comoComprobante;

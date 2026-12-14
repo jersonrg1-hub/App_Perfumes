@@ -112,6 +112,11 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   void initState() {
     super.initState();
     _elegida = widget.orden;
+    if ((widget.orden?.shalomClave ?? '').trim().isEmpty) {
+      ref.read(claveShalomStoreProvider).sugerida().then((c) {
+        if (mounted && _clave.text.isEmpty) setState(() => _clave.text = c);
+      }, onError: (_) {});
+    }
   }
 
   @override
@@ -225,7 +230,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     }
   }
 
-  Future<void> _guardar({required bool enviar}) async {
+  Future<void> _guardar({required bool enviar, bool permitirRepetida = false}) async {
     if (!_formKey.currentState!.validate()) return;
     final orden = _elegidaActual!;
     final nroOrden = _nroOrden.text.trim();
@@ -243,10 +248,17 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
             codigo: codigo,
             clave: clave,
             fotoNueva: _fotoNueva,
+            permitirRepetida: permitirRepetida,
           );
     } catch (e) {
       if (!mounted) return;
       setState(() => _guardando = false);
+      if (e is OrdenShalomRepetidaException) {
+        if (await _confirmarRepetida(nroOrden, e) && mounted) {
+          await _guardar(enviar: enviar, permitirRepetida: true);
+        }
+        return;
+      }
       _aviso(_mensajeError(e), error: true);
       return;
     }
@@ -284,6 +296,31 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     ));
   }
 
+  Future<bool> _confirmarRepetida(
+      String nroOrden, OrdenShalomRepetidaException e) async {
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nro. de orden repetido'),
+        content: Text(
+          'El Nro. $nroOrden ya está en la venta #${e.idVenta}'
+          '${e.comprador.isEmpty ? '' : ' (${e.comprador})'}. ¿Guardar igual?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Guardar igual'),
+          ),
+        ],
+      ),
+    );
+    return r ?? false;
+  }
+
   String _mensajeError(Object e) {
     if (e is ServerException && e.statusCode == 409) {
       return 'Esta venta cambió en la hoja. Cierra, recarga Pendientes '
@@ -291,6 +328,26 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     }
     if (e is NetworkException) return e.message;
     return 'No se pudieron guardar los datos. Intenta de nuevo.';
+  }
+
+  /// "En el comprobante: NOMBRE · AGENCIA", para comparar con la venta
+  /// elegida. null si la lectura no trajo destinatario.
+  String? get _textoLeido {
+    final l = _leido;
+    if (l == null || l.destinatario.isEmpty) return null;
+    final agencia = agenciaDeZona(l.zonaDestino);
+    return 'En el comprobante: ${l.destinatario}'
+        '${agencia.isEmpty ? '' : ' · $agencia'}';
+  }
+
+  /// La orden no tiene 9 dígitos, o vino del OCR sin confirmarse (no
+  /// apareció igual dos veces en el comprobante).
+  bool get _ordenDudosa {
+    final o = _nroOrden.text.trim();
+    if (o.isEmpty) return false;
+    if (o.length != 9) return true;
+    final l = _leido;
+    return l != null && l.orden == o && !l.ordenConfirmada;
   }
 
   /// El pedido elegido ya tiene otro Nro. de orden guardado (¿segundo envío
@@ -442,6 +499,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                   enabled: !ocupado,
                   onChanged: (o) => setState(() => _elegida = o),
                 ),
+                if (_textoLeido case final t?) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(t, style: AppTextStyles.bodySmall),
+                ],
                 const SizedBox(height: AppSpacing.md),
               ],
 
@@ -458,19 +519,29 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                 onChanged: (_) => setState(() {}),
                 enabled: !ocupado,
                 keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(9),
+                ],
                 textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
                   labelText: 'Nro. de orden',
                   prefixIcon: const Icon(Icons.tag_rounded),
-                  helperText: _leido != null &&
-                          _leido!.orden.isNotEmpty &&
-                          !_leido!.ordenConfirmada
+                  // Ámbar: número sin confirmar o de largo raro. Revisarlo
+                  // contra la foto antes de mandárselo a la clienta.
+                  filled: _ordenDudosa,
+                  fillColor: AppColors.warningSurface,
+                  enabledBorder: _ordenDudosa
+                      ? const UnderlineInputBorder(
+                          borderSide: BorderSide(color: AppColors.warning, width: 2),
+                        )
+                      : null,
+                  helperText: _ordenDudosa
                       ? 'Revisa que coincida con el comprobante'
                       : null,
+                  helperStyle: const TextStyle(color: AppColors.warning),
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Falta el Nro. de orden' : null,
+                validator: validarOrdenShalom,
               ),
               const SizedBox(height: AppSpacing.md),
               TextFormField(

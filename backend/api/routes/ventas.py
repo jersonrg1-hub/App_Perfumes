@@ -524,6 +524,30 @@ def editar_datos_venta(
     }
 
 
+def _orden_shalom_en_otra_venta(repo: SheetsRepository, orden: str, id_venta: str):
+    """(id, comprador) de otra venta con ese Nro. de orden Shalom, o None.
+    Usa el caché de ventas (se parchea en cada guardado). Si no se puede
+    cargar, no bloquea el guardado."""
+    try:
+        df = get_ventas_cached(repo)
+    except Exception as e:
+        logger.warning("[orden repetida] no se pudo revisar: %s", e)
+        return None
+    if df.empty or "Shalom_Orden" not in df.columns:
+        return None
+    otras = df[
+        (df["Shalom_Orden"].astype(str).str.strip() == orden)
+        & (df["ID_Compra"].astype(str).str.strip() != id_venta)
+    ]
+    if otras.empty:
+        return None
+    fila = otras.iloc[0]
+    comprador = fila.get("Comprador", "")
+    if pd.isna(comprador):
+        comprador = ""
+    return str(fila["ID_Compra"]).strip(), str(comprador).strip()
+
+
 @router.put(
     "/{id_venta}/shalom",
     summary="Guardar Nro. de orden, código y clave del envío Shalom",
@@ -538,9 +562,17 @@ def guardar_envio_shalom(
     la orden, en 1 escritura batch. Se guardan como texto (apóstrofo en
     USER_ENTERED) para que una clave como "0482" no pierda el cero. No toca
     Estado ni stock: solo parchea el caché de ventas, sin invalidar stats.
-    Verifica antes que filas_sheet sigan siendo de id_venta (409 si no).
+    Verifica antes que filas_sheet sigan siendo de id_venta (409 si no), y
+    409 `orden_repetida` si el Nro. de orden ya está en otra venta, solo si
+    la app manda permitir_repetida=false (las versiones viejas no lo mandan).
     """
     _filas_de_la_venta(repo, id_venta, body.filas_sheet)
+    if body.permitir_repetida is False:
+        otra = _orden_shalom_en_otra_venta(repo, body.orden, id_venta)
+        if otra:
+            raise HTTPException(status_code=409, detail={
+                "codigo": "orden_repetida", "id_venta": otra[0], "comprador": otra[1],
+            })
     cambios_sheet = {
         COL_SHALOM_ORDEN_NUM: f"'{body.orden}",
         COL_SHALOM_CODIGO_NUM: f"'{body.codigo}",

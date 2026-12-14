@@ -17,6 +17,15 @@ from backend.core.config import (
 from backend.repositories.sheets_repository import SheetsRepository
 
 
+@pytest.fixture(autouse=True)
+def _cache_ventas_limpio():
+    # guardar_envio_shalom lee el caché de ventas (orden repetida): sin esto,
+    # un test con repo MagicMock deja un DataFrame falso para los demás.
+    deps._cache_ventas.clear()
+    yield
+    deps._cache_ventas.clear()
+
+
 def test_columnas_shalom_van_despues_de_agradecido():
     assert COL_AGRADECIDO_NUM == 14
     assert COLUMNAS_VENTAS[14:] == ["Shalom_Orden", "Shalom_Codigo", "Shalom_Clave"]
@@ -168,3 +177,59 @@ def test_fetch_sales_conserva_ceros_a_la_izquierda():
     assert df.loc[0, "Shalom_Clave"] == "0482"
     assert df.loc[0, "Shalom_Codigo"] == "0T93"
     assert df.loc[0, "Shalom_Orden"] == "100000001"
+
+
+# ── Orden repetida en otra venta ──────────────────────────────────────────────
+
+def _cache_con(filas):
+    deps._cache_ventas.clear()
+    repo_cache = MagicMock()
+    repo_cache.fetch_sales.return_value = pd.DataFrame(filas)
+    deps.get_ventas_cached(repo_cache)
+
+
+_FILA_V9 = {"ID_Compra": "V9", "Comprador": "Ana Salazar", "Estado": "Entregado",
+            "fila_sheet": 9, "Shalom_Orden": "100000001", "Shalom_Codigo": "K7PX",
+            "Shalom_Clave": "0240"}
+_FILA_V1 = {"ID_Compra": "V1", "Comprador": "Luz", "Estado": "Pendiente",
+            "fila_sheet": 2, "Shalom_Orden": "", "Shalom_Codigo": "", "Shalom_Clave": ""}
+
+
+def test_guardar_shalom_orden_repetida_en_otra_venta_409():
+    _cache_con([_FILA_V9, _FILA_V1])
+    repo = _repo_de("V1")
+    with pytest.raises(HTTPException) as exc:
+        ventas_route.guardar_envio_shalom(
+            "V1", _body(filas_sheet=[2], permitir_repetida=False), repo=repo)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {
+        "codigo": "orden_repetida", "id_venta": "V9", "comprador": "Ana Salazar",
+    }
+    repo.update_sales_multi_batch.assert_not_called()
+    deps._cache_ventas.clear()
+
+
+def test_guardar_shalom_misma_venta_no_es_repetida():
+    _cache_con([{**_FILA_V9, "ID_Compra": "V1", "fila_sheet": 2}])
+    repo = _repo_de("V1")
+    ventas_route.guardar_envio_shalom(
+        "V1", _body(filas_sheet=[2], permitir_repetida=False), repo=repo)
+    repo.update_sales_multi_batch.assert_called_once()
+    deps._cache_ventas.clear()
+
+
+def test_guardar_shalom_app_vieja_no_revisa_repetida():
+    """Sin permitir_repetida (APK anterior) se guarda como antes."""
+    _cache_con([_FILA_V9, _FILA_V1])
+    repo = _repo_de("V1")
+    ventas_route.guardar_envio_shalom("V1", _body(filas_sheet=[2]), repo=repo)
+    repo.update_sales_multi_batch.assert_called_once()
+
+
+def test_guardar_shalom_permitir_repetida():
+    _cache_con([_FILA_V9, _FILA_V1])
+    repo = _repo_de("V1")
+    ventas_route.guardar_envio_shalom(
+        "V1", _body(filas_sheet=[2], permitir_repetida=True), repo=repo)
+    repo.update_sales_multi_batch.assert_called_once()
+    deps._cache_ventas.clear()

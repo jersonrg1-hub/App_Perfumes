@@ -296,50 +296,94 @@ if (filas.length) {
   }
 }
 
-// "Ver detalle": como mucho 60 s en total; si los 2 primeros no abren (o
-// 3 seguidos), se deja (la página cambió) y se devuelve lo de la tabla.
+// Tarjeta de celular de cada orden: en la vista de celular "Ver detalle"
+// no abre el panel lateral, despliega la tarjeta.
+const tarjetaDe = {};
+for (const c of tarjetas) {
+  const o = texto(c.querySelector('.shipment-card__order-label:not(.shipment-card__order-label--code) strong'));
+  if (o) tarjetaDe[o] = c;
+}
+const visible = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
+
+// Despliega la tarjeta, lee "Destinatario" (CEL) y "Destino" y la vuelve a
+// plegar si estaba plegada.
+const detalleTarjeta = async (c, e) => {
+  const btn = c.querySelector('.shipment-card__detail-btn');
+  if (!btn) return false;
+  const abierta = () => [...c.querySelectorAll('.shipment-card__section-title')]
+    .some((x) => /^destino$/i.test(texto(x)));
+  const yaAbierta = abierta();
+  if (!yaAbierta) btn.click();
+  for (let i = 0; i < 20 && !abierta(); i++) await esperar(100);
+  if (!abierta()) return false;
+  for (const sec of c.querySelectorAll('.shipment-card__section')) {
+    const titulo = texto(sec.querySelector('.shipment-card__section-title'));
+    if (/^destino$/i.test(titulo)) {
+      e.destino = [...sec.querySelectorAll('.shipment-card__section-content')].map(texto).join(' / ');
+    }
+    for (const l of sec.querySelectorAll('.shipment-card__label-medium')) {
+      if (/CEL/i.test(texto(l))) e.celular = texto(l.parentElement).replace(texto(l), '');
+    }
+  }
+  if (!yaAbierta) btn.click();
+  return true;
+};
+
+// Panel lateral de la vista de escritorio.
+const detallePanel = async (e) => {
+  if (!e.ver) return false;
+  e.ver.click();
+  let ok = false;
+  for (let i = 0; i < 30 && !ok; i++) {
+    await esperar(150);
+    const d = document.querySelector('.drawer__content');
+    // Solo el panel de ESTE envío: el anterior pudo quedar abierto.
+    if (d && texto(d).includes(e.orden)) {
+      ok = true;
+      for (const f of d.querySelectorAll('.drawer__inline-field')) {
+        if (/CEL/i.test(texto(f.querySelector('.drawer__label-medium')))) {
+          e.celular = texto(f.querySelector('.drawer__text-medium'));
+        }
+      }
+      for (const f of d.querySelectorAll('.drawer__field')) {
+        if (/^destino$/i.test(texto(f.querySelector('.drawer__field-title')))) {
+          e.destino = [...f.querySelectorAll('.drawer__field-content')].map(texto).join(' / ');
+        }
+      }
+    }
+  }
+  const cerrar = document.querySelector('.drawer__close-btn');
+  if (cerrar) cerrar.click();
+  // Esperar a que el panel se vaya antes de abrir el siguiente.
+  for (let i = 0; i < 10 && document.querySelector('.drawer__content'); i++) {
+    await esperar(150);
+  }
+  return ok;
+};
+
+// "Ver detalle" de la vista que se ve (tarjeta en celular, panel en
+// escritorio; si una falla, la otra). Como mucho 60 s en total; si los 2
+// primeros no abren (o 3 seguidos), se deja y se devuelve lo de la lista.
 const inicio = Date.now();
 let fallidos = 0;
 let seguidos = 0;
 let abiertos = 0;
 for (const e of envios) {
-  if (!e.ver || !e.orden || Date.now() - inicio > 60000) continue;
+  if (!e.orden || Date.now() - inicio > 60000) continue;
   if ((fallidos >= 2 && abiertos === 0) || seguidos >= 3) break;
+  let ok = false;
   try {
-    e.ver.click();
-    let ok = false;
-    for (let i = 0; i < 30 && !ok; i++) {
-      await esperar(150);
-      const d = document.querySelector('.drawer__content');
-      // Solo el panel de ESTE envío: el anterior pudo quedar abierto.
-      if (d && texto(d).includes(e.orden)) {
-        ok = true;
-        for (const f of d.querySelectorAll('.drawer__inline-field')) {
-          if (/CEL/i.test(texto(f.querySelector('.drawer__label-medium')))) {
-            e.celular = texto(f.querySelector('.drawer__text-medium'));
-          }
-        }
-        for (const f of d.querySelectorAll('.drawer__field')) {
-          if (/^destino$/i.test(texto(f.querySelector('.drawer__field-title')))) {
-            e.destino = [...f.querySelectorAll('.drawer__field-content')].map(texto).join(' / ');
-          }
-        }
-      }
-    }
-    if (ok) {
-      abiertos++;
-      seguidos = 0;
-    } else {
-      fallidos++;
-      seguidos++;
-    }
-    const cerrar = document.querySelector('.drawer__close-btn');
-    if (cerrar) cerrar.click();
-    // Esperar a que el panel se vaya antes de abrir el siguiente.
-    for (let i = 0; i < 10 && document.querySelector('.drawer__content'); i++) {
-      await esperar(150);
-    }
+    const c = tarjetaDe[e.orden];
+    if (c && visible(c)) ok = await detalleTarjeta(c, e);
+    if (!ok) ok = await detallePanel(e);
+    if (!ok && c && !visible(c)) ok = await detalleTarjeta(c, e);
   } catch (_) {
+    ok = false;
+  }
+  if (ok) {
+    abiertos++;
+    seguidos = 0;
+  } else {
     fallidos++;
     seguidos++;
   }

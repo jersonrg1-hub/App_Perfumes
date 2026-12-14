@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
 import 'package:perfuteca/core/utils/mensaje_agradecimiento.dart';
@@ -6,6 +7,7 @@ import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
+import 'package:perfuteca/features/ventas/widgets/selector_grupo_envio.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
@@ -108,7 +110,8 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
       error: (e, _) => AppErrorWidget(
         error: e,
         title: 'Error al cargar agradecimientos',
-        subtitle: 'No se pudo conectar. Verifica tu conexión e intenta de nuevo.',
+        subtitle:
+            'No se pudo conectar. Verifica tu conexión e intenta de nuevo.',
         onRetry: () {
           ref.read(agradecimientoRemovidosProvider.notifier).state = const {};
           ref.invalidate(porAgradecerProvider);
@@ -116,61 +119,107 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
       ),
       data: (datos) {
         // Más recientes primero — se agradece lo último que se entregó.
-        final (:ordenes, :vencidas) = datos;
-        // Banner arriba como item 0 de la lista, solo si hay vencidas.
-        final offset = vencidas.isEmpty ? 0 : 1;
+        final (:ordenes, :vencidas, :porEnvio) = datos;
 
         if (ordenes.isEmpty) {
-          return RefreshIndicator(
-            color: AppColors.primary,
+          return _Vacio(
             onRefresh: onRefresh,
-            // Scrollable necesario para que el pull-to-refresh dispare.
-            child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: const EmptyStateWidget(
-                    icon: Icons.favorite_border_rounded,
-                    title: '¡Todos agradecidos!',
-                    subtitle: 'Las ventas que entregues aparecerán aquí',
-                  ),
-                ),
-              ),
-            ),
+            title: '¡Todos agradecidos!',
+            subtitle: 'Las ventas que entregues aparecerán aquí',
           );
         }
 
-        return RefreshIndicator(
-          color: AppColors.primary,
-          onRefresh: onRefresh,
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.sm,
+        // Separadas como en Pendientes: Motorizado / Shalom (/ Otros).
+        final grupos = porEnvio.grupos;
+        final grupo = porEnvio.activo(ref.watch(grupoAgradecerElegidoProvider));
+        final delGrupo = porEnvio.de(grupo);
+        final vencidasGrupo =
+            vencidas.where((o) => GrupoEnvio.de(o.tipoEnvio) == grupo).toList();
+        // Banner arriba como item 0 de la lista, solo si hay vencidas.
+        final offset = vencidasGrupo.isEmpty ? 0 : 1;
+
+        return Column(
+          children: [
+            SelectorGrupoEnvio(
+              grupos: grupos,
+              seleccionado: grupo,
+              conteo: {for (final g in grupos) g: porEnvio.de(g).length},
+              onChanged: (g) =>
+                  ref.read(grupoAgradecerElegidoProvider.notifier).state = g,
             ),
-            itemCount: ordenes.length + offset,
-            itemBuilder: (_, idx) {
-              if (idx < offset) {
-                return _VencidasBanner(
-                  cantidad: vencidas.length,
-                  procesando: _omitiendoVencidas,
-                  onOmitir: () => _omitirVencidas(vencidas),
-                );
-              }
-              final i = idx - offset;
-              final id = ordenes[i].idCompra;
-              return StaggeredListItem(
-                key: ValueKey(id),
-                id: id,
-                index: i,
-                yaAnimadas: _yaAnimadas,
-                child: _AgradecerCard(orden: ordenes[i]),
-              );
-            },
-          ),
+            Expanded(
+              child: delGrupo.isEmpty
+                  ? _Vacio(
+                      onRefresh: onRefresh,
+                      title: 'Nada por agradecer en ${grupo.label}',
+                      subtitle: 'Las entregas de este grupo aparecerán aquí',
+                    )
+                  : RefreshIndicator(
+                      color: AppColors.primary,
+                      onRefresh: onRefresh,
+                      child: ListView.builder(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.sm,
+                        ),
+                        itemCount: delGrupo.length + offset,
+                        itemBuilder: (_, idx) {
+                          if (idx < offset) {
+                            return _VencidasBanner(
+                              cantidad: vencidasGrupo.length,
+                              procesando: _omitiendoVencidas,
+                              onOmitir: () => _omitirVencidas(vencidasGrupo),
+                            );
+                          }
+                          final i = idx - offset;
+                          final id = delGrupo[i].idCompra;
+                          return StaggeredListItem(
+                            key: ValueKey(id),
+                            id: id,
+                            index: i,
+                            yaAnimadas: _yaAnimadas,
+                            child: _AgradecerCard(orden: delGrupo[i]),
+                          );
+                        },
+                      ),
+                    ),
+            ),
+          ],
         );
       },
+    );
+  }
+}
+
+/// Estado vacío con pull-to-refresh (necesita un Scrollable para dispararse).
+class _Vacio extends StatelessWidget {
+  const _Vacio({
+    required this.onRefresh,
+    required this.title,
+    required this.subtitle,
+  });
+  final Future<void> Function() onRefresh;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: onRefresh,
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: EmptyStateWidget(
+              icon: Icons.favorite_border_rounded,
+              title: title,
+              subtitle: subtitle,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -280,7 +329,9 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
         border: Border.all(color: AppColors.primaryLight),
         boxShadow: const [
           BoxShadow(
-              color: AppColors.shadowColor, blurRadius: 4, offset: Offset(0, 2)),
+              color: AppColors.shadowColor,
+              blurRadius: 4,
+              offset: Offset(0, 2)),
         ],
       ),
       child: Column(
@@ -312,13 +363,10 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                       spacing: AppSpacing.xs,
                       runSpacing: AppSpacing.xs,
                       children: [
-                        if (diasDesdeVenta(orden.fecha) case final dias?)
-                          _AntiguedadChip(dias: dias),
                         // Shalom: la antigüedad cuenta desde la venta, el
                         // pedido pudo llegar días después.
-                        if (GrupoEnvio.de(orden.tipoEnvio)
-                            case final grupo when grupo != GrupoEnvio.otros)
-                          _EnvioChip(grupo: grupo),
+                        if (diasDesdeVenta(orden.fecha) case final dias?)
+                          _AntiguedadChip(dias: dias),
                       ],
                     ),
                     if (orden.esClienteRecurrente) ...[
@@ -354,6 +402,10 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
               ),
             ],
           ),
+          if (GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.shalom) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _DatosShalom(orden: orden),
+          ],
           const SizedBox(height: AppSpacing.sm),
           // Qué compró — para tener contexto al escribirle o si responde.
           ...orden.itemsConNormId.map((entry) {
@@ -385,8 +437,8 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
             children: [
               TextButton(
                 onPressed: () => _resolver('Omitido'),
-                style: TextButton.styleFrom(
-                    foregroundColor: AppColors.textMuted),
+                style:
+                    TextButton.styleFrom(foregroundColor: AppColors.textMuted),
                 child: const Text('Omitir'),
               ),
               const SizedBox(width: AppSpacing.sm),
@@ -464,36 +516,89 @@ class _VencidasBanner extends StatelessWidget {
   }
 }
 
-/// Pill con el tipo de envío (Motorizado / Shalom).
-class _EnvioChip extends StatelessWidget {
-  const _EnvioChip({required this.grupo});
-  final GrupoEnvio grupo;
+/// Nro. de orden y código del envío Shalom (toca uno para copiarlo).
+class _DatosShalom extends StatelessWidget {
+  const _DatosShalom({required this.orden});
+  final OrdenAgrupada orden;
 
   @override
   Widget build(BuildContext context) {
+    final nroOrden = orden.shalomOrden?.trim() ?? '';
+    final codigo = orden.shalomCodigo?.trim() ?? '';
+    if (nroOrden.isEmpty && codigo.isEmpty) {
+      return Text(
+        'Sin nro. de orden ni código Shalom',
+        style: AppTextStyles.bodySmall.copyWith(color: AppColors.textFaint),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm, vertical: AppSpacing.xs / 2),
+          horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
       decoration: BoxDecoration(
         color: AppColors.surfaceVariant,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        spacing: AppSpacing.md,
+        runSpacing: AppSpacing.xs,
         children: [
-          Icon(
-            grupo == GrupoEnvio.shalom
-                ? Icons.local_shipping_outlined
-                : Icons.two_wheeler_rounded,
-            size: 12,
-            color: AppColors.textMuted,
-          ),
-          const SizedBox(width: AppSpacing.xs),
-          Text(
-            grupo.label,
-            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
-          ),
+          if (nroOrden.isNotEmpty)
+            _DatoCopiable(
+                etiqueta: 'Orden', icono: Icons.tag_rounded, valor: nroOrden),
+          if (codigo.isNotEmpty)
+            _DatoCopiable(
+                etiqueta: 'Código',
+                icono: Icons.qr_code_rounded,
+                valor: codigo),
         ],
+      ),
+    );
+  }
+}
+
+class _DatoCopiable extends StatelessWidget {
+  const _DatoCopiable({
+    required this.etiqueta,
+    required this.icono,
+    required this.valor,
+  });
+  final String etiqueta;
+  final IconData icono;
+  final String valor;
+
+  Future<void> _copiar(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: valor));
+    HapticFeedback.selectionClick();
+    messenger.showSnackBar(SnackBar(
+      content: Text('$etiqueta copiado: $valor'),
+      duration: const Duration(seconds: 2),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: () => _copiar(context),
+      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs / 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icono, size: 14, color: AppColors.primaryDark),
+            const SizedBox(width: AppSpacing.xs),
+            Text('$etiqueta: ', style: AppTextStyles.bodySmall),
+            Text(
+              valor,
+              style: AppTextStyles.bodySmall.copyWith(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -509,7 +614,10 @@ class _AntiguedadChip extends StatelessWidget {
     final (fondo, texto) = switch (nivelAntiguedad(dias)) {
       NivelAntiguedad.ideal => (AppColors.goldLight, AppColors.goldDark),
       NivelAntiguedad.normal => (AppColors.primaryPale, AppColors.textMuted),
-      NivelAntiguedad.vencido => (AppColors.surfaceVariant, AppColors.textFaint),
+      NivelAntiguedad.vencido => (
+          AppColors.surfaceVariant,
+          AppColors.textFaint
+        ),
     };
     return Container(
       padding: const EdgeInsets.symmetric(

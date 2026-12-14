@@ -18,10 +18,10 @@ class HistorialState {
   });
 
   final List<VentaResponse> ventas;
-  final bool                isLoading;
-  final bool                isLoadingMore;
-  final Object?             error;
-  final bool                hasMore;
+  final bool isLoading;
+  final bool isLoadingMore;
+  final Object? error;
+  final bool hasMore;
 
   HistorialState copyWith({
     List<VentaResponse>? ventas,
@@ -30,13 +30,14 @@ class HistorialState {
     Object? error,
     bool clearError = false,
     bool? hasMore,
-  }) => HistorialState(
-    ventas:        ventas        ?? this.ventas,
-    isLoading:     isLoading     ?? this.isLoading,
-    isLoadingMore: isLoadingMore ?? this.isLoadingMore,
-    error:         clearError ? null : (error ?? this.error),
-    hasMore:       hasMore       ?? this.hasMore,
-  );
+  }) =>
+      HistorialState(
+        ventas: ventas ?? this.ventas,
+        isLoading: isLoading ?? this.isLoading,
+        isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+        error: clearError ? null : (error ?? this.error),
+        hasMore: hasMore ?? this.hasMore,
+      );
 }
 
 class HistorialNotifier extends Notifier<HistorialState> {
@@ -66,7 +67,9 @@ class HistorialNotifier extends Notifier<HistorialState> {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final page = await _repo.getVentas(
-        limit: _pageSize, offset: 0, bypassCache: true,
+        limit: _pageSize,
+        offset: 0,
+        bypassCache: true,
       );
       if (version != _version) return;
       _offset = page.items.length;
@@ -83,15 +86,18 @@ class HistorialNotifier extends Notifier<HistorialState> {
     state = state.copyWith(isLoadingMore: true);
     try {
       final page = await _repo.getVentas(
-        limit: _pageSize, offset: _offset, bypassCache: true,
+        limit: _pageSize,
+        offset: _offset,
+        bypassCache: true,
       );
       if (version != _version) return;
       _offset += page.items.length;
       final filasExistentes = state.ventas.map((v) => v.filaSheet).toSet();
-      final nuevos = page.items.where((v) => !filasExistentes.contains(v.filaSheet));
+      final nuevos =
+          page.items.where((v) => !filasExistentes.contains(v.filaSheet));
       state = state.copyWith(
-        ventas:        [...state.ventas, ...nuevos],
-        hasMore:       page.hasMore,
+        ventas: [...state.ventas, ...nuevos],
+        hasMore: page.hasMore,
         isLoadingMore: false,
       );
     } catch (e) {
@@ -126,10 +132,16 @@ final agradecimientoRemovidosProvider =
 
 /// Órdenes por agradecer ya agrupadas, sin las ocultadas optimistamente y
 /// ordenadas de más reciente a más antigua, más las vencidas (para el
-/// banner "omitir vencidas"). Se calcula una vez por cambio de datos en vez
-/// de en cada build de AgradecerScreen. Mantiene loading/error del origen.
+/// banner "omitir vencidas") y la separación por tipo de envío (selector
+/// Motorizado/Shalom). Se calcula una vez por cambio de datos en vez de en
+/// cada build de AgradecerScreen. Mantiene loading/error del origen.
 final agradecerOrdenesProvider = Provider<
-    AsyncValue<({List<OrdenAgrupada> ordenes, List<OrdenAgrupada> vencidas})>>(
+    AsyncValue<
+        ({
+          List<OrdenAgrupada> ordenes,
+          List<OrdenAgrupada> vencidas,
+          OrdenesPorEnvio porEnvio,
+        })>>(
   (ref) {
     final removidos = ref.watch(agradecimientoRemovidosProvider);
     return ref.watch(porAgradecerProvider).whenData((ventas) {
@@ -141,10 +153,18 @@ final agradecerOrdenesProvider = Provider<
         final d = diasDesdeVenta(o.fecha);
         return d != null && d >= diasAgradecimientoVencido;
       }).toList();
-      return (ordenes: ordenes, vencidas: vencidas);
+      return (
+        ordenes: ordenes,
+        vencidas: vencidas,
+        porEnvio: OrdenesPorEnvio.de(ordenes),
+      );
     });
   },
 );
+
+/// Grupo elegido en Agradecer. Solo en memoria (a diferencia de Pendientes):
+/// null = el primero con órdenes.
+final grupoAgradecerElegidoProvider = StateProvider<GrupoEnvio?>((ref) => null);
 
 class AgradecimientoNotifier extends Notifier<void> {
   @override
@@ -213,9 +233,19 @@ enum GrupoEnvio {
   }
 }
 
-/// Pendientes ya agrupados por orden y separados por tipo de envío.
-class PendientesAgrupados {
-  const PendientesAgrupados(this.porGrupo);
+/// Órdenes separadas por tipo de envío (Pendientes y Agradecer).
+class OrdenesPorEnvio {
+  const OrdenesPorEnvio(this.porGrupo);
+
+  /// Reparte [ordenes] por grupo manteniendo su orden relativo.
+  factory OrdenesPorEnvio.de(Iterable<OrdenAgrupada> ordenes) {
+    final porGrupo = {for (final g in GrupoEnvio.values) g: <OrdenAgrupada>[]};
+    for (final o in ordenes) {
+      porGrupo[GrupoEnvio.de(o.tipoEnvio)]!.add(o);
+    }
+    return OrdenesPorEnvio(porGrupo);
+  }
+
   final Map<GrupoEnvio, List<OrdenAgrupada>> porGrupo;
 
   bool get vacio => porGrupo.values.every((l) => l.isEmpty);
@@ -244,18 +274,14 @@ class PendientesAgrupados {
 /// Mantiene loading/error de [pendientesProvider]; agrupa, excluye las
 /// removidas optimísticamente y ordena de más antigua a más nueva.
 final pendientesAgrupadosProvider =
-    Provider<AsyncValue<PendientesAgrupados>>((ref) {
+    Provider<AsyncValue<OrdenesPorEnvio>>((ref) {
   final removidos = ref.watch(pendientesRemovidosProvider);
   return ref.watch(pendientesProvider).whenData((ventas) {
-    final porGrupo = {for (final g in GrupoEnvio.values) g: <OrdenAgrupada>[]};
     final ordenes = agruparOrdenes(ventas)
         .where((o) => !removidos.contains(o.idCompra))
         .toList()
       ..sort((a, b) => (a.fecha ?? '').compareTo(b.fecha ?? ''));
-    for (final o in ordenes) {
-      porGrupo[GrupoEnvio.de(o.tipoEnvio)]!.add(o);
-    }
-    return PendientesAgrupados(porGrupo);
+    return OrdenesPorEnvio.de(ordenes);
   });
 });
 
@@ -304,17 +330,18 @@ class EstadoVentaNotifier extends AsyncNotifier<void> {
   Future<void> build() async {}
 
   Future<ResultadoCambioEstado> actualizar({
-    required String  idVenta,
-    required String  nuevoEstado,
+    required String idVenta,
+    required String nuevoEstado,
     required List<int> filasSheet,
   }) async {
     state = const AsyncLoading();
     try {
-      final warning = await ref.read(ventasRepositoryProvider).actualizarEstadoOrden(
-        idVenta:     idVenta,
-        nuevoEstado: nuevoEstado,
-        filasSheet:  filasSheet,
-      );
+      final warning =
+          await ref.read(ventasRepositoryProvider).actualizarEstadoOrden(
+                idVenta: idVenta,
+                nuevoEstado: nuevoEstado,
+                filasSheet: filasSheet,
+              );
       // Invalida cache para refrescar listas
       ref.invalidate(pendientesProvider);
       ref.invalidate(porAgradecerProvider);

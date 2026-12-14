@@ -20,10 +20,13 @@ import 'package:perfuteca/theme/app_text_styles.dart';
 /// sheet de siempre ([mostrarEnvioShalom]).
 Future<void> traerDeShalomPro(BuildContext context) async {
   final navigator = Navigator.of(context);
-  final envios = await navigator.push<List<EnvioShalomPro>>(
+  final elegidas = await navigator.push<List<PropuestaShalomPro>>(
     MaterialPageRoute(builder: (_) => const ShalomProScreen()),
   );
-  final tanda = TandaShalom.dePro(envios ?? const []);
+  final tanda = TandaShalom.dePro(
+    [for (final p in elegidas ?? const <PropuestaShalomPro>[]) p.envio],
+    ventas: ventasPropuestas(elegidas ?? const []),
+  );
   if (tanda == null || !navigator.mounted) return;
   await mostrarEnvioShalom(navigator.context, tanda: tanda);
 }
@@ -41,6 +44,9 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
   bool _leyendo = false;
   String _url = '';
 
+  /// "Ver detalle" leídos / por leer mientras se lee (null: aún en la lista).
+  (int, int)? _progreso;
+
   bool get _enSeguimiento => _url.contains('/seguimientoenvios');
 
   @override
@@ -57,25 +63,40 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
   Future<void> _leer() async {
     final web = _web;
     if (web == null || _leyendo) return;
-    setState(() => _leyendo = true);
+    setState(() {
+      _leyendo = true;
+      _progreso = null;
+    });
+    // Primero las ya guardadas: a esas el JS no les abre "Ver detalle".
+    final guardadas = await ref
+        .refresh(ordenesShalomYaGuardadasProvider.future)
+        .catchError((_) => <String>{});
+    final pendientes = ref
+            .read(pendientesAgrupadosProvider)
+            .valueOrNull
+            ?.de(GrupoEnvio.shalom) ??
+        const <OrdenAgrupada>[];
     LecturaShalomPro lectura;
     var fallo = false;
     try {
       // Tope: "Ver detalle" ya se corta a los 60 s dentro de la página.
-      final r = await web
-          .callAsyncJavaScript(functionBody: jsLeerShalomPro)
-          .timeout(const Duration(seconds: 120));
+      final r = await web.callAsyncJavaScript(
+        functionBody: jsLeerShalomPro,
+        arguments: {
+          'guardadas': ordenesYaGuardadas(pendientes, guardadas).toList(),
+        },
+      ).timeout(const Duration(seconds: 120));
       lectura = lecturaDeShalomPro(r?.value?.toString());
       fallo = r?.error != null;
     } catch (_) {
       lectura = const LecturaShalomPro();
       fallo = true;
     }
-    final guardadas = await ref
-        .refresh(ordenesShalomYaGuardadasProvider.future)
-        .catchError((_) => <String>{});
     if (!mounted) return;
-    setState(() => _leyendo = false);
+    setState(() {
+      _leyendo = false;
+      _progreso = null;
+    });
 
     final envios = lectura.envios;
     if (envios.isEmpty) {
@@ -86,11 +107,6 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       ));
       return;
     }
-    final pendientes = ref
-            .read(pendientesAgrupadosProvider)
-            .valueOrNull
-            ?.de(GrupoEnvio.shalom) ??
-        const <OrdenAgrupada>[];
     final propuestas = propuestasShalomPro(
       envios,
       pendientes: pendientes,
@@ -102,7 +118,7 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
           : 'Leí ${envios.length} envíos en Shalom Pro y ya están todos guardados.');
       return;
     }
-    final elegidos = await showModalBottomSheet<List<EnvioShalomPro>>(
+    final elegidos = await showModalBottomSheet<List<PropuestaShalomPro>>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -168,16 +184,40 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       ),
       body: Column(
         children: [
-          if (_cargando || _leyendo) const LinearProgressIndicator(color: AppColors.primary),
+          if (_cargando || _leyendo)
+            LinearProgressIndicator(
+              color: AppColors.primary,
+              value: switch (_progreso) {
+                (final n, final total) when total > 0 => n / total,
+                _ => null,
+              },
+            ),
           Expanded(
-            child: InAppWebView(
+            // Mientras lee, la app abre y cierra "Ver detalle": un toque en
+            // la página lo desordena.
+            child: IgnorePointer(
+              ignoring: _leyendo,
+              child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(urlSeguimientoShalomPro)),
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 // El ticket llama a print() y abre pestañas: aquí no sirven.
                 supportMultipleWindows: false,
               ),
-              onWebViewCreated: (c) => _web = c,
+              onWebViewCreated: (c) {
+                _web = c;
+                c.addJavaScriptHandler(
+                  handlerName: handlerProgresoShalomPro,
+                  callback: (args) {
+                    if (!mounted || !_leyendo || args.length < 2) return null;
+                    final n = args[0], total = args[1];
+                    if (n is num && total is num) {
+                      setState(() => _progreso = (n.toInt(), total.toInt()));
+                    }
+                    return null;
+                  },
+                );
+              },
               onLoadStart: (_, url) {
                 if (mounted) setState(() => _cargando = true);
               },
@@ -194,6 +234,7 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
                 if (mounted) setState(() => _url = url?.toString() ?? '');
               },
             ),
+            ),
           ),
           SafeArea(
             top: false,
@@ -207,7 +248,11 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
                   onPressed: _leyendo ? null : _leer,
                   icon: const Icon(Icons.download_rounded, size: 18),
                   label: Text(_leyendo
-                      ? 'Leyendo envíos…'
+                      ? switch (_progreso) {
+                          (final n, final total) =>
+                            'Leyendo detalle $n de $total…',
+                          null => 'Leyendo envíos…',
+                        }
                       : _enSeguimiento
                           ? 'Leer envíos'
                           : 'Leer envíos (abre Seguimiento de envíos)'),
@@ -240,15 +285,29 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
   Widget build(BuildContext context) {
     final elegidos = [
       for (final p in widget.propuestas)
-        if (_marcados.contains(p.envio.orden)) p.envio,
+        if (_marcados.contains(p.envio.orden)) p,
     ];
+    final todos = elegidos.length == widget.propuestas.length;
     return Padding(
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Envíos nuevos en Shalom Pro', style: AppTextStyles.heading2),
+          Row(
+            children: [
+              Expanded(
+                child: Text('Envíos nuevos en Shalom Pro', style: AppTextStyles.heading2),
+              ),
+              if (widget.propuestas.length > 1)
+                TextButton(
+                  onPressed: () => setState(() => todos
+                      ? _marcados.clear()
+                      : _marcados.addAll(widget.propuestas.map((p) => p.envio.orden))),
+                  child: Text(todos ? 'Ninguno' : 'Todos'),
+                ),
+            ],
+          ),
           const SizedBox(height: AppSpacing.xs),
           const Text(
             'Marcados: los que coinciden con una venta pendiente. Al guardar '
@@ -268,14 +327,11 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
                     onChanged: (v) => setState(() => v == true
                         ? _marcados.add(p.envio.orden)
                         : _marcados.remove(p.envio.orden)),
-                    title: Text('${p.envio.orden} · ${p.envio.codigo}'),
-                    subtitle: Text(
-                      '${p.envio.nombre}'
-                      '${p.envio.estado.isEmpty ? '' : ' · ${p.envio.estado}'}\n'
-                      '${p.venta == null ? 'Sin venta pendiente parecida' : '→ #${p.venta!.idCompra} ${p.venta!.comprador ?? ''}'}',
-                      style: AppTextStyles.bodySmall,
+                    title: Text(
+                      p.envio.nombre.isEmpty ? 'Sin nombre' : p.envio.nombre,
+                      style: AppTextStyles.body.copyWith(fontWeight: FontWeight.w600),
                     ),
-                    isThreeLine: true,
+                    subtitle: _DetalleEnvio(p),
                   ),
               ],
             ),
@@ -289,6 +345,42 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Destino y estado, la venta propuesta y, en pequeño, orden y código.
+class _DetalleEnvio extends StatelessWidget {
+  const _DetalleEnvio(this.p);
+  final PropuestaShalomPro p;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = p.envio;
+    final lugar = [
+      if (e.destino.isNotEmpty) e.destino,
+      if (e.estado.isNotEmpty) e.estado,
+    ].join(' · ');
+    final venta = p.venta;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (lugar.isNotEmpty)
+          Text(lugar, style: AppTextStyles.bodySmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+        Text(
+          venta == null
+              ? 'Sin venta pendiente parecida'
+              : '→ #${venta.idCompra} ${venta.comprador ?? ''}',
+          style: AppTextStyles.bodySmall.copyWith(
+            color: venta == null ? AppColors.textMuted : AppColors.primaryDark,
+            fontWeight: venta == null ? null : FontWeight.w600,
+          ),
+        ),
+        Text(
+          'Orden ${e.orden} · Cód. ${e.codigo}',
+          style: AppTextStyles.bodySmall.copyWith(color: AppColors.textFaint),
+        ),
+      ],
     );
   }
 }

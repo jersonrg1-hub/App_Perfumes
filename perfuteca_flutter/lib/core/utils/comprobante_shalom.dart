@@ -691,7 +691,14 @@ String mensajeShalom({
 /// [fotos]/[envios] empiezan por el actual. [guardadas]: idCompra ya
 /// guardados en la tanda, que no se vuelven a sugerir.
 class TandaShalom {
-  const TandaShalom._(this.fotos, this.envios, this.numero, this.total, this.guardadas);
+  const TandaShalom._(
+    this.fotos,
+    this.envios,
+    this.numero,
+    this.total,
+    this.guardadas, [
+    this.ventas = const {},
+  ]);
 
   /// null si hay menos de 2 fotos (no es tanda).
   static TandaShalom? desde(List<String> fotos) => fotos.length < 2
@@ -699,10 +706,15 @@ class TandaShalom {
       : TandaShalom._(fotos, const [], 1, fotos.length, const {});
 
   /// Envíos de Shalom Pro (aunque sea uno: el sheet se abre igual con sus
-  /// datos). null si no hay ninguno.
-  static TandaShalom? dePro(List<EnvioShalomPro> envios) => envios.isEmpty
-      ? null
-      : TandaShalom._(const [], envios, 1, envios.length, const {});
+  /// datos). null si no hay ninguno. [ventas]: orden → idCompra de la venta
+  /// que la lista propuso para ese envío.
+  static TandaShalom? dePro(
+    List<EnvioShalomPro> envios, {
+    Map<String, String> ventas = const {},
+  }) =>
+      envios.isEmpty
+          ? null
+          : TandaShalom._(const [], envios, 1, envios.length, const {}, ventas);
 
   final List<String> fotos;
   final List<EnvioShalomPro> envios;
@@ -710,11 +722,27 @@ class TandaShalom {
   final int total;
   final Set<String> guardadas;
 
+  /// Tanda de Shalom Pro: orden del envío → idCompra propuesto en la lista.
+  final Map<String, String> ventas;
+
   /// Foto actual (tanda de fotos).
   String get actual => fotos.isEmpty ? '' : fotos.first;
 
   /// Envío actual (tanda de Shalom Pro), o null.
   EnvioShalomPro? get envioActual => envios.isEmpty ? null : envios.first;
+
+  /// idCompra propuesto para el envío actual (null si ninguno).
+  String? get ventaPropuesta {
+    final e = envioActual;
+    return e == null ? null : ventas[e.orden];
+  }
+
+  /// idCompra propuestos para los envíos que vienen después del actual: no
+  /// se eligen solos para este.
+  Set<String> get ventasReservadas => {
+        for (final e in envios.skip(1))
+          if (ventas[e.orden] case final id?) id,
+      };
 
   /// La tanda sin el actual (null si era el último). [guardada]: la venta
   /// que se guardó con él, si se guardó.
@@ -727,6 +755,7 @@ class TandaShalom {
       numero + 1,
       total,
       {...guardadas, if (guardada != null) guardada},
+      ventas,
     );
   }
 }

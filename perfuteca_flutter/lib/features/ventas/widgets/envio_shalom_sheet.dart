@@ -272,12 +272,23 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       candidatasPrevias: _candidatas,
       elegidaPrevia: _elegida,
     );
+    // La venta que se vio propuesta en la lista de Shalom Pro, si sigue
+    // pendiente; si no, la automática sin las propuestas a otros envíos.
+    final tanda = _tanda;
+    final candidatas = r.candidatas;
+    final elegida = widget.orden != null || tanda == null || candidatas == null
+        ? r.elegida
+        : ventaParaEnvioPro(
+            candidatas: candidatas,
+            propuesta: tanda.ventaPropuesta,
+            reservadas: tanda.ventasReservadas,
+          );
     setState(() {
       _leido = leido;
       _nroOrden.text = r.orden;
       _codigo.text = r.codigo;
       _candidatas = r.candidatas;
-      _elegida = r.elegida;
+      _elegida = elegida;
       _noCoincide = r.noCoincide;
     });
     // Orden y código ya están: solo falta la clave.

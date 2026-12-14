@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:perfuteca/core/errors/app_exception.dart';
 import 'package:perfuteca/core/utils/comprobante_shalom.dart';
 import 'package:perfuteca/features/ventas/providers/shalom_provider.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
+import 'package:perfuteca/features/ventas/widgets/cambio_estado_snackbar.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
@@ -14,13 +16,16 @@ import 'package:perfuteca/theme/app_text_styles.dart';
 
 /// Comprobante Shalom de una venta pendiente. Con [orden] la venta ya está
 /// elegida (botón de la tarjeta); sin [orden] se escanea primero y la venta
-/// se busca entre las pendientes de Shalom por nombre y agencia; al guardar
-/// así se ofrece "Escanear otro" (varios paquetes despachados a la vez).
+/// se busca entre las pendientes de Shalom por nombre y agencia. Si la venta
+/// está pendiente se puede marcar entregada al guardar (con "Deshacer"); si
+/// no, en modo escaneo se ofrece "Escanear otro".
 Future<void> mostrarEnvioShalom(
   BuildContext context, {
   OrdenAgrupada? orden,
 }) async {
+  // Capturados antes: la tarjeta que abrió el sheet puede desmontarse.
   final messenger = ScaffoldMessenger.of(context);
+  final container = ProviderScope.containerOf(context, listen: false);
   final r = await showModalBottomSheet<_ResultadoEnvio>(
     context: context,
     isScrollControlled: true,
@@ -34,6 +39,19 @@ Future<void> mostrarEnvioShalom(
     builder: (_) => EnvioShalomSheet(orden: orden),
   );
   if (r == null) return;
+
+  final entregar = r.entregar;
+  if (entregar != null) {
+    cambiarEstadoConDeshacer(
+      container: container,
+      messenger: messenger,
+      orden: entregar,
+      nuevoEstado: 'Entregado',
+      texto: '${r.texto} · entregada',
+    );
+    return;
+  }
+
   final escaneo = orden == null;
   messenger.showSnackBar(SnackBar(
     content: Text(r.texto),
@@ -51,8 +69,9 @@ Future<void> mostrarEnvioShalom(
   ));
 }
 
-/// Lo que devuelve el sheet al cerrarse tras guardar (null = cerrado sin guardar).
-typedef _ResultadoEnvio = ({String texto, bool aviso});
+/// Lo que devuelve el sheet al cerrarse tras guardar (null = cerrado sin
+/// guardar). [entregar]: la venta a marcar entregada, si se pidió.
+typedef _ResultadoEnvio = ({String texto, bool aviso, OrdenAgrupada? entregar});
 
 class EnvioShalomSheet extends ConsumerStatefulWidget {
   const EnvioShalomSheet({super.key, this.orden});
@@ -67,18 +86,15 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   late final _nroOrden = TextEditingController(text: widget.orden?.shalomOrden ?? '');
   late final _codigo = TextEditingController(text: widget.orden?.shalomCodigo ?? '');
   late final _clave = TextEditingController(text: widget.orden?.shalomClave ?? '');
+  final _claveFocus = FocusNode();
 
   /// Foto recién tomada/elegida (aún no guardada en la carpeta de la app).
   String? _fotoNueva;
-
-  /// Lo que puso en cada campo la lectura de la última foto: al cambiar de
-  /// foto se distingue de lo escrito a mano (ver [campoTrasNuevaFoto]).
-  String _ordenDeFoto = '';
-  String _codigoDeFoto = '';
   bool _leyendo = false;
   bool _guardando = false;
 
-  /// Resultado de la última lectura: avisos de "revisa" y orden de la lista.
+  /// Lectura de la última foto: avisos de "revisa", orden de la lista y lo
+  /// que puso en los campos (ver [aplicarLectura]).
   ComprobanteShalom? _leido;
   List<CandidataShalom>? _candidatas;
   OrdenAgrupada? _elegida;
@@ -86,6 +102,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   /// Con la venta ya elegida (desde la tarjeta): el comprobante leído no se
   /// parece a esa venta. Evita mandarle a una clienta el paquete de otra.
   bool _noCoincide = false;
+
+  /// Marcar la venta entregada al guardar. Por defecto sí: el comprobante
+  /// existe recién al despachar, que es cuando ella la marca entregada.
+  bool _marcarEntregada = true;
 
   @override
   void initState() {
@@ -98,12 +118,28 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     _nroOrden.dispose();
     _codigo.dispose();
     _clave.dispose();
+    _claveFocus.dispose();
     super.dispose();
   }
 
-  List<OrdenAgrupada> get _pendientesShalom =>
-      ref.read(pendientesAgrupadosProvider).valueOrNull?.de(GrupoEnvio.shalom) ??
-      const [];
+  List<OrdenAgrupada> _pendientesShalom(AsyncValue<OrdenesPorEnvio> v) =>
+      v.valueOrNull?.de(GrupoEnvio.shalom) ?? const [];
+
+  /// La venta elegida con los datos más recientes: si Pendientes se recargó
+  /// con el sheet abierto, la instancia guardada puede estar desactualizada.
+  OrdenAgrupada? get _elegidaActual {
+    final e = _elegida;
+    if (e == null) return null;
+    final frescas =
+        _pendientesShalom(ref.read(pendientesAgrupadosProvider));
+    for (final o in frescas) {
+      if (o.idCompra == e.idCompra) return o;
+    }
+    return e;
+  }
+
+  bool get _puedeMarcarEntregada =>
+      _elegida?.estado?.trim().toLowerCase() == 'pendiente';
 
   Future<void> _escanear(ImageSource fuente) async {
     final XFile? foto;
@@ -131,45 +167,46 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     }
     if (!mounted) return;
 
+    final r = aplicarLectura(
+      leido: leido,
+      leidoAnterior: _leido,
+      ordenActual: _nroOrden.text,
+      codigoActual: _codigo.text,
+      ordenFija: widget.orden,
+      pendientes: _pendientesShalom(ref.read(pendientesAgrupadosProvider)),
+      candidatasPrevias: _candidatas,
+      elegidaPrevia: _elegida,
+    );
     setState(() {
       _leyendo = false;
       _leido = leido;
-      // Lo que se dedujo de la foto anterior no vale para esta: sin lectura
-      // no queda ni el aviso de "otra clienta" ni la venta elegida sola.
-      final ordenLeida = leido?.orden ?? '';
-      final codigoLeido = leido?.codigo ?? '';
-      _nroOrden.text = campoTrasNuevaFoto(
-          actual: _nroOrden.text, leido: ordenLeida, deFotoAnterior: _ordenDeFoto);
-      _codigo.text = campoTrasNuevaFoto(
-          actual: _codigo.text, leido: codigoLeido, deFotoAnterior: _codigoDeFoto);
-      _ordenDeFoto = ordenLeida;
-      _codigoDeFoto = codigoLeido;
-      if (widget.orden == null) {
-        if (leido != null) {
-          _candidatas = candidatasShalom(leido, _pendientesShalom);
-          _elegida = eleccionAutomatica(_candidatas!);
-        } else if (_candidatas != null) {
-          // La venta salió de la foto anterior; una elegida a mano sin
-          // ninguna lectura previa se respeta.
-          _candidatas = null;
-          _elegida = null;
-        }
-      } else {
-        // Solo por nombre: si la agencia se guardó distinta no es motivo de alarma.
-        _noCoincide = leido != null && !nombreCoincide(leido, widget.orden!);
-      }
+      _nroOrden.text = r.orden;
+      _codigo.text = r.codigo;
+      _candidatas = r.candidatas;
+      _elegida = r.elegida;
+      _noCoincide = r.noCoincide;
     });
-    if (leido == null || (leido.orden.isEmpty && leido.codigo.isEmpty)) {
+
+    final algoLeido =
+        leido != null && (leido.orden.isNotEmpty || leido.codigo.isNotEmpty);
+    if (!algoLeido) {
       _aviso('No pude leer el comprobante. Escribe los datos a mano o toma otra foto.');
+    } else if (_clave.text.isEmpty) {
+      // La clave es lo único que falta escribir. Tras el frame: el campo
+      // estaba deshabilitado mientras se leía y aún no acepta el foco.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _claveFocus.requestFocus();
+      });
     }
   }
 
   Future<void> _guardar({required bool enviar}) async {
     if (!_formKey.currentState!.validate()) return;
-    final orden = _elegida!;
+    final orden = _elegidaActual!;
     final nroOrden = _nroOrden.text.trim();
     final codigo = _codigo.text.trim().toUpperCase();
     final clave = _clave.text.trim();
+    final entregar = _puedeMarcarEntregada && _marcarEntregada ? orden : null;
     final navigator = Navigator.of(context);
     setState(() => _guardando = true);
 
@@ -182,10 +219,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
             clave: clave,
             fotoNueva: _fotoNueva,
           );
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() => _guardando = false);
-      _aviso('No se pudieron guardar los datos. Intenta de nuevo.', error: true);
+      _aviso(_mensajeError(e), error: true);
       return;
     }
     if (!mounted) return;
@@ -207,6 +244,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
           texto: 'Datos guardados, pero no se pudo abrir Compartir. '
               'El mensaje quedó copiado.',
           aviso: true,
+          entregar: entregar,
         ));
         return;
       }
@@ -217,7 +255,17 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
           ? 'Datos de #${orden.idCompra} guardados · mensaje copiado'
           : 'Datos Shalom de #${orden.idCompra} guardados',
       aviso: false,
+      entregar: entregar,
     ));
+  }
+
+  String _mensajeError(Object e) {
+    if (e is ServerException && e.statusCode == 409) {
+      return 'Esta venta cambió en la hoja. Cierra, recarga Pendientes '
+          'e intenta de nuevo.';
+    }
+    if (e is NetworkException) return e.message;
+    return 'No se pudieron guardar los datos. Intenta de nuevo.';
   }
 
   /// El pedido elegido ya tiene otro Nro. de orden guardado (¿segundo envío
@@ -243,6 +291,11 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
         : ref.watch(fotoComprobanteProvider(widget.orden!.idCompra)).valueOrNull;
     final foto = _fotoNueva ?? fotoGuardada;
     final ocupado = _leyendo || _guardando;
+    // watch: si Pendientes se recarga con el sheet abierto, la lista se
+    // actualiza (antes quedaba la de cuando se abrió).
+    final pendientes = widget.orden == null
+        ? _pendientesShalom(ref.watch(pendientesAgrupadosProvider))
+        : const <OrdenAgrupada>[];
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -266,14 +319,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
 
               // ── Foto ─────────────────────────────────────────
               if (foto != null) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                  child: Container(
-                    color: AppColors.surfaceVariant,
-                    height: 160,
-                    child: Image.file(File(foto), fit: BoxFit.contain),
-                  ),
-                ),
+                _Miniatura(ruta: foto),
                 const SizedBox(height: AppSpacing.sm),
               ],
               Row(
@@ -304,19 +350,11 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               const SizedBox(height: AppSpacing.lg),
 
               if (_noCoincide) ...[
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  decoration: BoxDecoration(
-                    color: AppColors.warningSurface,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                  ),
-                  child: Text(
-                    'Ojo: el comprobante parece ser de '
-                    '${_leido?.destinatario ?? 'otra persona'}, '
-                    'no de ${widget.orden!.comprador ?? 'esta clienta'}. '
-                    'Revisa antes de guardar.',
-                    style: AppTextStyles.bodySmall,
-                  ),
+                _Aviso(
+                  'Ojo: el comprobante parece ser de '
+                  '${_leido?.destinatario ?? 'otra persona'}, '
+                  'no de ${widget.orden!.comprador ?? 'esta clienta'}. '
+                  'Revisa antes de guardar.',
                 ),
                 const SizedBox(height: AppSpacing.md),
               ],
@@ -325,7 +363,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               if (widget.orden == null) ...[
                 _SelectorVenta(
                   candidatas: _candidatas ??
-                      [for (final o in _pendientesShalom) CandidataShalom(o, 0)],
+                      [for (final o in pendientes) CandidataShalom(o, 0)],
                   elegida: _elegida,
                   buscada: _candidatas != null,
                   enabled: !ocupado,
@@ -336,17 +374,9 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
 
               // ── Datos ────────────────────────────────────────
               if (_reemplazaOtro) ...[
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  decoration: BoxDecoration(
-                    color: AppColors.warningSurface,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                  ),
-                  child: Text(
-                    'Este pedido ya tenía el comprobante N° ${_elegida!.shalomOrden}. '
-                    'Si guardas, se reemplaza.',
-                    style: AppTextStyles.bodySmall,
-                  ),
+                _Aviso(
+                  'Este pedido ya tenía el comprobante N° ${_elegida!.shalomOrden}. '
+                  'Si guardas, se reemplaza.',
                 ),
                 const SizedBox(height: AppSpacing.md),
               ],
@@ -375,17 +405,23 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                 enabled: !ocupado,
                 textCapitalization: TextCapitalization.characters,
                 textInputAction: TextInputAction.next,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9]')),
+                  LengthLimitingTextInputFormatter(largoCodigoShalom),
+                  TextInputFormatter.withFunction((_, nuevo) =>
+                      nuevo.copyWith(text: nuevo.text.toUpperCase())),
+                ],
                 decoration: const InputDecoration(
-                  labelText: 'Código',
+                  labelText: 'Código (4 letras o números)',
                   prefixIcon: Icon(Icons.qr_code_rounded),
                   helperText: 'Revisa letras parecidas: 0/O · 1/I · 5/S',
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Falta el código' : null,
+                validator: validarCodigoShalom,
               ),
               const SizedBox(height: AppSpacing.md),
               TextFormField(
                 controller: _clave,
+                focusNode: _claveFocus,
                 enabled: !ocupado,
                 keyboardType: TextInputType.number,
                 inputFormatters: [
@@ -401,7 +437,22 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                 ),
                 validator: validarClaveShalom,
               ),
-              const SizedBox(height: AppSpacing.xl),
+              if (_puedeMarcarEntregada) ...[
+                const SizedBox(height: AppSpacing.sm),
+                CheckboxListTile(
+                  value: _marcarEntregada,
+                  onChanged: ocupado
+                      ? null
+                      : (v) => setState(() => _marcarEntregada = v ?? false),
+                  title: const Text('Marcar como entregada al guardar'),
+                  subtitle: const Text('Podrás deshacerlo unos segundos',
+                      style: AppTextStyles.bodySmall),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: AppColors.primary,
+                ),
+              ],
+              const SizedBox(height: AppSpacing.lg),
 
               // ── Acciones ─────────────────────────────────────
               FilledButton.icon(
@@ -436,6 +487,97 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   }
 }
 
+/// Caja de aviso (fondo ámbar) del sheet.
+class _Aviso extends StatelessWidget {
+  const _Aviso(this.texto);
+  final String texto;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.warningSurface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      ),
+      child: Text(texto, style: AppTextStyles.bodySmall),
+    );
+  }
+}
+
+/// Foto del comprobante; al tocarla se abre en pantalla completa con zoom
+/// para revisar letras parecidas del código.
+class _Miniatura extends StatelessWidget {
+  const _Miniatura({required this.ruta});
+  final String ruta;
+
+  void _ampliar(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: AppColors.textPrimary,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: InteractiveViewer(
+                maxScale: 6,
+                child: Center(child: Image.file(File(ruta))),
+              ),
+            ),
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: IconButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close_rounded, color: AppColors.surface),
+                  tooltip: 'Cerrar',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Ampliar foto del comprobante',
+      child: GestureDetector(
+        onTap: () => _ampliar(context),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          child: Container(
+            color: AppColors.surfaceVariant,
+            height: 160,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.file(File(ruta), fit: BoxFit.contain),
+                Positioned(
+                  right: AppSpacing.sm,
+                  bottom: AppSpacing.sm,
+                  child: Container(
+                    padding: const EdgeInsets.all(AppSpacing.xs),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                    ),
+                    child: const Icon(Icons.zoom_in_rounded,
+                        size: 18, color: AppColors.primaryDark),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Lista de pendientes Shalom, la más parecida al comprobante primero.
 class _SelectorVenta extends StatelessWidget {
   const _SelectorVenta({
@@ -456,17 +598,7 @@ class _SelectorVenta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (candidatas.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(AppSpacing.md),
-        decoration: BoxDecoration(
-          color: AppColors.warningSurface,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-        ),
-        child: const Text(
-          'No hay pedidos Shalom pendientes de entregar.',
-          style: AppTextStyles.bodySmall,
-        ),
-      );
+      return const _Aviso('No hay pedidos Shalom pendientes de entregar.');
     }
     final sinCoincidencia = buscada && !candidatas.first.esProbable;
     // Valor = idCompra, no la OrdenAgrupada: si la lista de pendientes se

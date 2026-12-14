@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
@@ -9,6 +8,7 @@ import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.
     show nowPeru;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/features/ventas/widgets/editar_datos_venta_sheet.dart';
+import 'package:perfuteca/features/ventas/widgets/cambio_estado_snackbar.dart';
 import 'package:perfuteca/features/ventas/widgets/datos_shalom.dart';
 import 'package:perfuteca/features/ventas/widgets/envio_shalom_sheet.dart';
 import 'package:perfuteca/features/ventas/widgets/selector_grupo_envio.dart';
@@ -145,6 +145,9 @@ class _ListaOrdenes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final totalPendiente = ordenes.fold(0.0, (s, o) => s + o.total);
+    final sinComprobante = mostrarEscaner
+        ? ordenes.where((o) => !o.tieneDatosShalom).length
+        : 0;
 
     return Column(
       children: [
@@ -159,7 +162,9 @@ class _ListaOrdenes extends StatelessWidget {
               child: FilledButton.tonalIcon(
                 onPressed: () => mostrarEnvioShalom(context),
                 icon: const Icon(Icons.document_scanner_outlined, size: 18),
-                label: const Text('Escanear comprobante Shalom'),
+                label: Text(sinComprobante == 0
+                    ? 'Escanear comprobante Shalom'
+                    : 'Escanear comprobante · faltan $sinComprobante'),
               ),
             ),
           ),
@@ -291,56 +296,12 @@ class OrdenAgrupadaCard extends ConsumerStatefulWidget {
 }
 
 class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
-  /// Oculta la orden y ofrece "Deshacer"; el API se llama recién cuando el
-  /// snackbar se cierra sin deshacer (timeout, swipe, u otra acción que lo
-  /// reemplaza). Notifier y messenger se capturan ANTES del hide: la tarjeta
-  /// se desmonta en el mismo frame y su WidgetRef/context dejan de servir.
-  void _cambiarEstado(String nuevoEstado) {
-    final orden = widget.orden;
-    final notifier = ProviderScope.containerOf(context, listen: false)
-        .read(cambioEstadoDiferidoProvider.notifier);
-    final messenger = ScaffoldMessenger.of(context);
-
-    if (!notifier.programar(orden, nuevoEstado)) return;
-    HapticFeedback.lightImpact();
-
-    final entregado = nuevoEstado == 'Entregado';
-    // Cierra el snackbar anterior (si lo hay) → esa orden se confirma ya, así
-    // marcar varias seguidas no encola snackbars de 6 s uno tras otro.
-    messenger.hideCurrentSnackBar();
-    messenger
-        .showSnackBar(SnackBar(
-          duration: const Duration(seconds: 6),
-          content: Text(
-            '${entregado ? 'Entregada' : 'Anulada'} · '
-                    '#${orden.idCompra} ${orden.comprador ?? ''}'
-                .trim(),
-          ),
-          // La lógica vive en .closed para tener un solo punto de decisión.
-          action: SnackBarAction(label: 'Deshacer', onPressed: () {}),
-        ))
-        .closed
-        .then((reason) async {
-      if (reason == SnackBarClosedReason.action) {
-        notifier.deshacer(orden.idCompra);
-        return;
-      }
-      final resultado = await notifier.confirmar(orden.idCompra);
-      if (!resultado.ok) {
-        messenger.showSnackBar(SnackBar(
-          content: Text('No se pudo actualizar #${orden.idCompra}'),
-          backgroundColor: AppColors.error,
-        ));
-      } else if (resultado.warning != null) {
-        // Ej. anulada pero el stock no se repuso: la usuaria debe corregirlo.
-        messenger.showSnackBar(SnackBar(
-          duration: const Duration(seconds: 8),
-          content: Text('#${orden.idCompra}: ${resultado.warning}'),
-          backgroundColor: AppColors.warning,
-        ));
-      }
-    });
-  }
+  void _cambiarEstado(String nuevoEstado) => cambiarEstadoConDeshacer(
+        container: ProviderScope.containerOf(context, listen: false),
+        messenger: ScaffoldMessenger.of(context),
+        orden: widget.orden,
+        nuevoEstado: nuevoEstado,
+      );
 
   /// Pedido Shalom sin comprobante: antes de marcarlo entregado pregunta si
   /// falta escanearlo — una vez entregado el escáner ya no lo encuentra

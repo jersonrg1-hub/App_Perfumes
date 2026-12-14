@@ -38,7 +38,8 @@ class ComprobanteShalom {
 const _aDigito = {'O': '0', 'Q': '0', 'D': '0', 'I': '1', 'L': '1', 'S': '5', 'B': '8'};
 
 final _reOrden = RegExp(r'ORDEN\s*[:;.]?\s*([0-9OQDILSB]{8,10})(?![0-9])');
-final _reCodigo = RegExp(r'C[OÓ0]D[IÍ1]GO\s*[:;.]?\s*([A-Z0-9]{3,6})\b');
+// El código son siempre 4 letras/números: con más pegados no es confiable.
+final _reCodigo = RegExp(r'C[OÓ0]D[IÍ1]GO\s*[:;.]?\s*([A-Z0-9]{4})(?![A-Z0-9])');
 final _reNombre = RegExp(r'NOMBRE\s*[:;.]?\s*(.+?)\s*(?:DNI|$)', dotAll: true);
 final _reTelefono = RegExp(r'TEL[EÉ]FONO\s*[:;.]?\s*(\d{9})');
 
@@ -251,6 +252,88 @@ String campoTrasNuevaFoto({
   if (leido.isNotEmpty) return leido;
   if (deFotoAnterior.isNotEmpty && actual.trim() == deFotoAnterior) return '';
   return actual;
+}
+
+// ── Lectura de una foto en el formulario ──────────────────────────────────────
+
+/// Cómo queda el formulario tras leer una foto nueva.
+typedef LecturaAplicada = ({
+  String orden,
+  String codigo,
+  List<CandidataShalom>? candidatas,
+  OrdenAgrupada? elegida,
+  bool noCoincide,
+});
+
+/// Aplica la lectura [leido] (null = no se pudo leer) al formulario.
+/// [leidoAnterior] es la lectura de la foto previa: lo que puso en los campos
+/// se reemplaza, lo escrito a mano se conserva ([campoTrasNuevaFoto]).
+/// Con [ordenFija] (venta elegida desde la tarjeta) solo se avisa si el
+/// comprobante parece de otra persona; sin ella se busca la venta entre
+/// [pendientes]. Lo que se dedujo de la foto anterior no vale para esta: sin
+/// lectura no queda ni el aviso ni la venta elegida sola, pero una elegida a
+/// mano sin ninguna lectura previa se respeta.
+LecturaAplicada aplicarLectura({
+  required ComprobanteShalom? leido,
+  required ComprobanteShalom? leidoAnterior,
+  required String ordenActual,
+  required String codigoActual,
+  required OrdenAgrupada? ordenFija,
+  required List<OrdenAgrupada> pendientes,
+  required List<CandidataShalom>? candidatasPrevias,
+  required OrdenAgrupada? elegidaPrevia,
+}) {
+  final orden = campoTrasNuevaFoto(
+    actual: ordenActual,
+    leido: leido?.orden ?? '',
+    deFotoAnterior: leidoAnterior?.orden ?? '',
+  );
+  final codigo = campoTrasNuevaFoto(
+    actual: codigoActual,
+    leido: leido?.codigo ?? '',
+    deFotoAnterior: leidoAnterior?.codigo ?? '',
+  );
+  if (ordenFija != null) {
+    return (
+      orden: orden,
+      codigo: codigo,
+      candidatas: null,
+      elegida: ordenFija,
+      // Solo por nombre: si la agencia se guardó distinta no es alarma.
+      noCoincide: leido != null && !nombreCoincide(leido, ordenFija),
+    );
+  }
+  if (leido != null) {
+    final candidatas = candidatasShalom(leido, pendientes);
+    return (
+      orden: orden,
+      codigo: codigo,
+      candidatas: candidatas,
+      elegida: eleccionAutomatica(candidatas),
+      noCoincide: false,
+    );
+  }
+  final veniaDeFoto = candidatasPrevias != null;
+  return (
+    orden: orden,
+    codigo: codigo,
+    candidatas: null,
+    elegida: veniaDeFoto ? null : elegidaPrevia,
+    noCoincide: false,
+  );
+}
+
+// ── Código ────────────────────────────────────────────────────────────────────
+
+/// El código del comprobante son siempre 4 letras y/o números.
+const largoCodigoShalom = 4;
+
+/// Validador del campo código: null si es válido.
+String? validarCodigoShalom(String? v) {
+  final c = (v ?? '').trim().toUpperCase();
+  if (c.isEmpty) return 'Falta el código';
+  if (!RegExp(r'^[A-Z0-9]{4}$').hasMatch(c)) return 'El código son 4 letras o números';
+  return null;
 }
 
 // ── Clave ─────────────────────────────────────────────────────────────────────

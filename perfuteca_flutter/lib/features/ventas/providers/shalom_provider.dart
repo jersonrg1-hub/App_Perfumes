@@ -45,13 +45,13 @@ class ComprobantesShalomStore {
   Future<Directory> _dir() async {
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory('${base.path}/$_carpeta');
-    if (!dir.existsSync()) await dir.create(recursive: true);
+    if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
 
   Future<String?> ruta(String idCompra) async {
     final f = File('${(await _dir()).path}/$idCompra.jpg');
-    return f.existsSync() ? f.path : null;
+    return await f.exists() ? f.path : null;
   }
 
   /// Copia [origen] como la foto de [idCompra] (reemplaza la anterior).
@@ -68,8 +68,10 @@ class ComprobantesShalomStore {
   Future<void> _limpiarViejas(Directory dir) async {
     final limite = DateTime.now().subtract(const Duration(days: _diasConservar));
     try {
-      for (final f in dir.listSync().whereType<File>()) {
-        if (f.lastModifiedSync().isBefore(limite)) await f.delete();
+      await for (final f in dir.list()) {
+        if (f is File && (await f.lastModified()).isBefore(limite)) {
+          await f.delete();
+        }
       }
     } catch (_) {
       // Limpieza best-effort: nunca debe impedir guardar.
@@ -80,9 +82,10 @@ class ComprobantesShalomStore {
 final comprobantesShalomStoreProvider =
     Provider<ComprobantesShalomStore>((ref) => ComprobantesShalomStore());
 
-/// Ruta de la foto guardada de una venta, o null si no hay.
+/// Ruta de la foto guardada de una venta, o null si no hay. autoDispose: no
+/// acumula una entrada por cada venta abierta.
 final fotoComprobanteProvider =
-    FutureProvider.family<String?, String>((ref, idCompra) {
+    FutureProvider.autoDispose.family<String?, String>((ref, idCompra) {
   return ref.read(comprobantesShalomStoreProvider).ruta(idCompra);
 });
 
@@ -143,7 +146,7 @@ Future<void> compartirEnvioShalom({
   String? rutaFoto,
 }) async {
   await Clipboard.setData(ClipboardData(text: mensaje));
-  final hayFoto = rutaFoto != null && File(rutaFoto).existsSync();
+  final hayFoto = rutaFoto != null && await File(rutaFoto).exists();
   await SharePlus.instance.share(ShareParams(
     text: mensaje,
     files: hayFoto ? [XFile(rutaFoto, mimeType: 'image/jpeg')] : null,

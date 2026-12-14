@@ -252,7 +252,8 @@ Map<String, String> ventasPropuestas(List<PropuestaShalomPro> elegidas) => {
 /// Venta a elegir sola en el sheet para un envío de Shalom Pro: la que la
 /// lista propuso ([propuesta]) si sigue entre las [candidatas]; si no, la
 /// elección automática de siempre sin las [reservadas] para los envíos que
-/// vienen después en la tanda.
+/// vienen después en la tanda ni las que ya tienen comprobante (esas se
+/// pueden elegir a mano, pero nunca solas).
 OrdenAgrupada? ventaParaEnvioPro({
   required List<CandidataShalom> candidatas,
   String? propuesta,
@@ -265,7 +266,9 @@ OrdenAgrupada? ventaParaEnvioPro({
   }
   return eleccionAutomatica([
     for (final c in candidatas)
-      if (!reservadas.contains(c.orden.idCompra)) c,
+      if (!reservadas.contains(c.orden.idCompra) &&
+          (c.orden.shalomOrden ?? '').trim().isEmpty)
+        c,
   ]);
 }
 

@@ -68,6 +68,12 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       _progreso = null;
     });
     // Primero las ya guardadas: a esas el JS no les abre "Ver detalle".
+    // Pendientes también hace falta cargado: si no, ninguna venta se propone.
+    await ref
+        .read(pendientesProvider.future)
+        .timeout(const Duration(seconds: 25))
+        .then<void>((_) {}, onError: (_) {});
+    if (!mounted) return;
     final guardadas = await ref
         .refresh(ordenesShalomYaGuardadasProvider.future)
         .catchError((_) => <String>{});
@@ -124,7 +130,8 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppSpacing.radiusLg)),
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(AppSpacing.radiusLg)),
       ),
       builder: (_) => _ElegirEnvios(propuestas: propuestas),
     );
@@ -136,8 +143,13 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
   }
 
-  /// Atrás del celular: primero retrocede dentro de Shalom Pro.
+  /// Atrás del celular: primero retrocede dentro de Shalom Pro. Mientras
+  /// lee no: cambiar de página corta la lectura (la X sí cierra).
   Future<void> _atras() async {
+    if (_leyendo) {
+      _aviso('Espera a que termine de leer, o toca la X para salir.');
+      return;
+    }
     final web = _web;
     if (web != null && await web.canGoBack()) {
       await web.goBack();
@@ -171,14 +183,17 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
           IconButton(
             tooltip: 'Ir a Seguimiento de envíos',
             icon: const Icon(Icons.local_shipping_outlined),
-            onPressed: () => _web?.loadUrl(
-              urlRequest: URLRequest(url: WebUri(urlSeguimientoShalomPro)),
-            ),
+            onPressed: _leyendo
+                ? null
+                : () => _web?.loadUrl(
+                      urlRequest:
+                          URLRequest(url: WebUri(urlSeguimientoShalomPro)),
+                    ),
           ),
           IconButton(
             tooltip: 'Recargar',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => _web?.reload(),
+            onPressed: _leyendo ? null : () => _web?.reload(),
           ),
         ],
       ),
@@ -198,42 +213,43 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
             child: IgnorePointer(
               ignoring: _leyendo,
               child: InAppWebView(
-              initialUrlRequest: URLRequest(url: WebUri(urlSeguimientoShalomPro)),
-              initialSettings: InAppWebViewSettings(
-                javaScriptEnabled: true,
-                // El ticket llama a print() y abre pestañas: aquí no sirven.
-                supportMultipleWindows: false,
+                initialUrlRequest:
+                    URLRequest(url: WebUri(urlSeguimientoShalomPro)),
+                initialSettings: InAppWebViewSettings(
+                  javaScriptEnabled: true,
+                  // El ticket llama a print() y abre pestañas: aquí no sirven.
+                  supportMultipleWindows: false,
+                ),
+                onWebViewCreated: (c) {
+                  _web = c;
+                  c.addJavaScriptHandler(
+                    handlerName: handlerProgresoShalomPro,
+                    callback: (args) {
+                      if (!mounted || !_leyendo || args.length < 2) return null;
+                      final n = args[0], total = args[1];
+                      if (n is num && total is num) {
+                        setState(() => _progreso = (n.toInt(), total.toInt()));
+                      }
+                      return null;
+                    },
+                  );
+                },
+                onLoadStart: (_, url) {
+                  if (mounted) setState(() => _cargando = true);
+                },
+                onLoadStop: (_, url) {
+                  if (mounted) {
+                    setState(() {
+                      _cargando = false;
+                      _url = url?.toString() ?? '';
+                    });
+                  }
+                },
+                onUpdateVisitedHistory: (_, url, __) {
+                  // Shalom Pro navega sin recargar (Vue): la URL cambia aquí.
+                  if (mounted) setState(() => _url = url?.toString() ?? '');
+                },
               ),
-              onWebViewCreated: (c) {
-                _web = c;
-                c.addJavaScriptHandler(
-                  handlerName: handlerProgresoShalomPro,
-                  callback: (args) {
-                    if (!mounted || !_leyendo || args.length < 2) return null;
-                    final n = args[0], total = args[1];
-                    if (n is num && total is num) {
-                      setState(() => _progreso = (n.toInt(), total.toInt()));
-                    }
-                    return null;
-                  },
-                );
-              },
-              onLoadStart: (_, url) {
-                if (mounted) setState(() => _cargando = true);
-              },
-              onLoadStop: (_, url) {
-                if (mounted) {
-                  setState(() {
-                    _cargando = false;
-                    _url = url?.toString() ?? '';
-                  });
-                }
-              },
-              onUpdateVisitedHistory: (_, url, __) {
-                // Shalom Pro navega sin recargar (Vue): la URL cambia aquí.
-                if (mounted) setState(() => _url = url?.toString() ?? '');
-              },
-            ),
             ),
           ),
           SafeArea(
@@ -297,13 +313,15 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
           Row(
             children: [
               Expanded(
-                child: Text('Envíos nuevos en Shalom Pro', style: AppTextStyles.heading2),
+                child: Text('Envíos nuevos en Shalom Pro',
+                    style: AppTextStyles.heading2),
               ),
               if (widget.propuestas.length > 1)
                 TextButton(
                   onPressed: () => setState(() => todos
                       ? _marcados.clear()
-                      : _marcados.addAll(widget.propuestas.map((p) => p.envio.orden))),
+                      : _marcados
+                          .addAll(widget.propuestas.map((p) => p.envio.orden))),
                   child: Text(todos ? 'Ninguno' : 'Todos'),
                 ),
             ],
@@ -329,16 +347,20 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
                         : _marcados.remove(p.envio.orden)),
                     title: Text(
                       p.envio.nombre.isEmpty ? 'Sin nombre' : p.envio.nombre,
-                      style: AppTextStyles.body.copyWith(fontWeight: FontWeight.w600),
+                      style: AppTextStyles.body
+                          .copyWith(fontWeight: FontWeight.w600),
                     ),
                     subtitle: _DetalleEnvio(p),
+                    isThreeLine: true,
                   ),
               ],
             ),
           ),
           const SizedBox(height: AppSpacing.md),
           FilledButton(
-            onPressed: elegidos.isEmpty ? null : () => Navigator.of(context).pop(elegidos),
+            onPressed: elegidos.isEmpty
+                ? null
+                : () => Navigator.of(context).pop(elegidos),
             child: Text(elegidos.length == 1
                 ? 'Guardar 1 envío'
                 : 'Guardar ${elegidos.length} envíos'),
@@ -366,11 +388,18 @@ class _DetalleEnvio extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (lugar.isNotEmpty)
-          Text(lugar, style: AppTextStyles.bodySmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+          Text(lugar,
+              style: AppTextStyles.bodySmall,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis),
         Text(
-          venta == null
-              ? 'Sin venta pendiente parecida'
-              : '→ #${venta.idCompra} ${venta.comprador ?? ''}',
+          switch (venta) {
+            null => 'Sin venta pendiente parecida',
+            // Solo coincide el nombre: que se note la duda.
+            _ when !p.probable =>
+              '¿#${venta.idCompra} ${venta.comprador ?? ''}?',
+            _ => '→ #${venta.idCompra} ${venta.comprador ?? ''}',
+          },
           style: AppTextStyles.bodySmall.copyWith(
             color: venta == null ? AppColors.textMuted : AppColors.primaryDark,
             fontWeight: venta == null ? null : FontWeight.w600,

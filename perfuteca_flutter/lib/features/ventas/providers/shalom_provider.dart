@@ -286,7 +286,9 @@ const _ventasRecientesShalom = 300;
 /// Órdenes Shalom ya guardadas en alguna venta: las que recuerda este
 /// celular más las de las ventas recientes, entregadas incluidas (siguen en
 /// Seguimiento hasta que la clienta recoge). Si la API falla, solo las del
-/// celular: a lo más vuelve a proponer alguna, sin marcar.
+/// celular: a lo más vuelve a proponer alguna, sin marcar. Con tope de
+/// tiempo: si Render está despertando no se queda esperando (con los
+/// reintentos podría pasar de un minuto).
 /// Usar con `ref.refresh(...future)` para leerlas frescas cada vez.
 final ordenesShalomYaGuardadasProvider = FutureProvider<Set<String>>((ref) async {
   final delCelular = await ref
@@ -296,7 +298,8 @@ final ordenesShalomYaGuardadasProvider = FutureProvider<Set<String>>((ref) async
   try {
     final page = await ref
         .read(ventasRepositoryProvider)
-        .getVentas(limit: _ventasRecientesShalom, bypassCache: true);
+        .getVentas(limit: _ventasRecientesShalom, bypassCache: true)
+        .timeout(const Duration(seconds: 25));
     return {
       ...delCelular,
       for (final v in page.items)

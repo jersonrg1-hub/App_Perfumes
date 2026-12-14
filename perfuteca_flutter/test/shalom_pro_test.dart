@@ -235,6 +235,13 @@ void main() {
       expect(ventaParaEnvioPro(candidatas: c, propuesta: 'V9')?.idCompra, 'V1');
     });
 
+    test('no elige sola una venta que ya tiene comprobante', () {
+      final conComprobante = _venta('V1', 'Rosa Elena Quispe Mamani',
+          'Tarapoto Jr Leoncio Prado', shalomOrden: '107000070');
+      final c = candidatasShalom(rosa.comoComprobante, [conComprobante, v3]);
+      expect(ventaParaEnvioPro(candidatas: c), isNull);
+    });
+
     test('no elige sola una venta reservada para otro envío', () {
       final c = candidatasShalom(rosa.comoComprobante, [v1, v3]);
       expect(ventaParaEnvioPro(candidatas: c, reservadas: {'V1'}), isNull);

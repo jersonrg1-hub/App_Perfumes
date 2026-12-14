@@ -19,6 +19,15 @@ class ServerException extends AppException {
   final int? statusCode;
 }
 
+/// El Nro. de orden Shalom ya está guardado en otra venta (409
+/// `orden_repetida`). Se puede reintentar con permitirRepetida.
+class OrdenShalomRepetidaException extends AppException {
+  const OrdenShalomRepetidaException({required this.idVenta, required this.comprador})
+      : super('Nro. de orden ya usado en otra venta');
+  final String idVenta;
+  final String comprador;
+}
+
 /// Recurso no encontrado (404).
 class NotFoundException extends AppException {
   const NotFoundException([super.message = 'No encontrado.']);

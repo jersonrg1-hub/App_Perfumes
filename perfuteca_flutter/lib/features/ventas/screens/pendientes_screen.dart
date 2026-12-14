@@ -167,13 +167,11 @@ class _ListaOrdenes extends StatelessWidget {
                   child: FilledButton.tonalIcon(
                     onPressed: () => mostrarEnvioShalom(context),
                     icon: const Icon(Icons.document_scanner_outlined, size: 18),
-                    label: Text(sinComprobante == 0
-                        ? 'Escanear Shalom'
-                        : 'Escanear · faltan $sinComprobante'),
+                    label: const Text('Escanear'),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                const Expanded(child: _BotonShalomPro()),
+                Expanded(child: _BotonShalomPro(faltan: sinComprobante)),
               ],
             ),
           ),
@@ -224,16 +222,23 @@ class _ListaOrdenes extends StatelessWidget {
   }
 }
 
-/// Abre Shalom Pro para traer orden y código de los envíos.
+/// Abre Shalom Pro para traer orden y código de los envíos. [faltan]:
+/// pendientes Shalom sin comprobante (el camino de cada día: el contador va
+/// aquí y no en "Escanear").
 class _BotonShalomPro extends StatelessWidget {
-  const _BotonShalomPro();
+  const _BotonShalomPro({this.faltan = 0});
+  final int faltan;
 
   @override
   Widget build(BuildContext context) {
     return OutlinedButton.icon(
       onPressed: () => traerDeShalomPro(context),
       icon: const Icon(Icons.cloud_download_outlined, size: 18),
-      label: const Text('Traer de Shalom Pro'),
+      label: Text(
+        faltan == 0 ? 'Traer de Shalom Pro' : 'Shalom Pro · faltan $faltan',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
     );
   }
 }

@@ -182,10 +182,129 @@ void main() {
       expect(s.siguiente(), isNull);
     });
 
+    test('lleva la venta propuesta de cada envío y reserva las de los demás', () {
+      final t = TandaShalom.dePro(const [
+        EnvioShalomPro(orden: '107000040', codigo: 'JPWW'),
+        EnvioShalomPro(orden: '107000041', codigo: 'NHJH'),
+        EnvioShalomPro(orden: '107000042', codigo: '9KJ3'),
+      ], ventas: const {'107000040': 'V1', '107000042': 'V2'})!;
+      expect(t.ventaPropuesta, 'V1');
+      expect(t.ventasReservadas, {'V2'});
+      final s = t.siguiente(guardada: 'V1')!;
+      expect(s.ventaPropuesta, isNull);
+      expect(s.ventasReservadas, {'V2'});
+      final u = s.siguiente()!;
+      expect(u.ventaPropuesta, 'V2');
+      expect(u.ventasReservadas, isEmpty);
+    });
+
     test('un solo envío también abre el sheet; ninguno no', () {
       expect(TandaShalom.dePro(const [EnvioShalomPro(orden: '107000032', codigo: 'JPWW')]),
           isNotNull);
       expect(TandaShalom.dePro(const []), isNull);
+    });
+  });
+
+  group('ventasPropuestas / ventaParaEnvioPro', () {
+    final v1 = _venta('V1', 'Rosa Elena Quispe Mamani', 'Tarapoto Jr Leoncio Prado');
+    final v2 = _venta('V2', 'Rosa Maria Quispe Rojas', 'Tarapoto Jr Leoncio Prado');
+    final v3 = _venta('V3', 'Nelly Condori Apaza', 'Tumbes Puyango');
+    const rosa = EnvioShalomPro(orden: '107000050', codigo: 'HCWM', nombre: 'Rosa',
+        destino: 'Jr Leoncio Prado / Tarapoto');
+
+    test('solo las propuestas con venta van al mapa', () {
+      expect(
+        ventasPropuestas([
+          PropuestaShalomPro(rosa, v1, probable: true),
+          const PropuestaShalomPro(
+              EnvioShalomPro(orden: '107000051', codigo: 'NHJH'), null, probable: false),
+        ]),
+        {'107000050': 'V1'},
+      );
+    });
+
+    test('la propuesta gana aunque haya otra igual de parecida', () {
+      final c = candidatasShalom(rosa.comoComprobante, [v1, v2, v3]);
+      // Dos Rosa en la misma agencia: sola no elegiría ninguna.
+      expect(eleccionAutomatica(c), isNull);
+      expect(ventaParaEnvioPro(candidatas: c, propuesta: 'V2')?.idCompra, 'V2');
+    });
+
+    test('propuesta ya no pendiente: elección automática', () {
+      final c = candidatasShalom(rosa.comoComprobante, [v1, v3]);
+      expect(ventaParaEnvioPro(candidatas: c, propuesta: 'V9')?.idCompra, 'V1');
+    });
+
+    test('no elige sola una venta que ya tiene comprobante', () {
+      final conComprobante = _venta('V1', 'Rosa Elena Quispe Mamani',
+          'Tarapoto Jr Leoncio Prado', shalomOrden: '107000070');
+      final c = candidatasShalom(rosa.comoComprobante, [conComprobante, v3]);
+      expect(ventaParaEnvioPro(candidatas: c), isNull);
+    });
+
+    test('no elige sola una venta reservada para otro envío', () {
+      final c = candidatasShalom(rosa.comoComprobante, [v1, v3]);
+      expect(ventaParaEnvioPro(candidatas: c, reservadas: {'V1'}), isNull);
+    });
+  });
+
+  test('ordenesYaGuardadas junta Pendientes y las recordadas', () {
+    expect(
+      ordenesYaGuardadas([
+        _venta('V1', 'A', 'B', shalomOrden: ' 107000060 '),
+        _venta('V2', 'C', 'D'),
+      ], {'107000061'}),
+      {'107000060', '107000061'},
+    );
+  });
+
+  group('tanda: saltados y resumen', () {
+    const a = EnvioShalomPro(orden: '107000080', codigo: 'JPWW', nombre: 'Rosa');
+    const b = EnvioShalomPro(orden: '107000081', codigo: 'NHJH', nombre: 'Nelly');
+    const c = EnvioShalomPro(orden: '107000082', codigo: '9KJ3');
+
+    test('guardar, saltar y terminar: resumen con los que faltan', () {
+      final t = TandaShalom.dePro(const [a, b, c], ventas: const {'107000081': 'V2'})!;
+      final fin = t.avanzar(guardada: 'V1').avanzar().avanzar(guardada: 'V3');
+      expect(fin.terminada, isTrue);
+      expect(fin.sinGuardar.map((e) => e.orden), ['107000081']);
+      expect(resumenTandaPro(fin), '2 guardados · 1 quedó sin guardar: Nelly.');
+      // Reabrir conserva la venta propuesta.
+      final otra = TandaShalom.dePro(fin.sinGuardar, ventas: fin.ventas)!;
+      expect(otra.ventaPropuesta, 'V2');
+    });
+
+    test('cerrada a medias: cuentan también los no vistos (sin nombre: la orden)', () {
+      final t = TandaShalom.dePro(const [a, b, c])!.avanzar(guardada: 'V1');
+      expect(resumenTandaPro(t), '1 guardado · 2 quedaron sin guardar: Nelly, 107000082.');
+    });
+
+    test('todo guardado, un solo envío o tanda de fotos: sin resumen', () {
+      final todo = TandaShalom.dePro(const [a, b])!.avanzar(guardada: 'V1').avanzar(guardada: 'V2');
+      expect(resumenTandaPro(todo), isNull);
+      expect(resumenTandaPro(TandaShalom.dePro(const [a])!.avanzar()), isNull);
+      expect(resumenTandaPro(TandaShalom.desde(['x.jpg', 'y.jpg'])!.avanzar()), isNull);
+    });
+  });
+
+  group('conDetalleDe', () {
+    const sin = EnvioShalomPro(orden: '107000090', codigo: 'JPWW', nombre: 'Rosa');
+    const con = EnvioShalomPro(
+        orden: '107000090', codigo: 'JPWW', celular: '900000001', destino: 'Tarapoto');
+
+    test('completa celular y destino de la misma orden', () {
+      final e = sin.conDetalleDe(con);
+      expect((e.celular, e.destino, e.nombre), ('900000001', 'Tarapoto', 'Rosa'));
+      expect(e.tieneDetalle, isTrue);
+    });
+
+    test('otra orden o sin dato previo: igual', () {
+      expect(sin.conDetalleDe(null), same(sin));
+      expect(
+        sin.conDetalleDe(const EnvioShalomPro(orden: '107000091', codigo: 'X', celular: '1')),
+        same(sin),
+      );
+      expect(sin.tieneDetalle, isFalse);
     });
   });
 }

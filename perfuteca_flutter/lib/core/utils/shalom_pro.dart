@@ -14,6 +14,10 @@ import 'package:perfuteca/models/orden_agrupada.dart';
 
 const urlSeguimientoShalomPro = 'https://pro.shalom.pe/seguimientoenvios';
 
+/// Handler de JS por el que [jsLeerShalomPro] avisa cuántos "Ver detalle"
+/// lleva: `(n, total)`.
+const handlerProgresoShalomPro = 'progresoShalomPro';
+
 /// Un envío activo de Shalom Pro.
 class EnvioShalomPro {
   const EnvioShalomPro({
@@ -41,6 +45,25 @@ class EnvioShalomPro {
   /// Agencia y dirección de destino (del panel "Ver detalle").
   final String destino;
   final String fecha;
+
+  /// Con el celular y destino de [otro] (misma orden, leída antes) si a
+  /// este le faltan: el detalle no se vuelve a abrir.
+  EnvioShalomPro conDetalleDe(EnvioShalomPro? otro) =>
+      otro == null || otro.orden != orden || (celular.isNotEmpty && destino.isNotEmpty)
+          ? this
+          : EnvioShalomPro(
+              orden: orden,
+              codigo: codigo,
+              estado: estado,
+              nombre: nombre,
+              dni: dni,
+              celular: celular.isNotEmpty ? celular : otro.celular,
+              destino: destino.isNotEmpty ? destino : otro.destino,
+              fecha: fecha,
+            );
+
+  /// Ya trae lo que da "Ver detalle".
+  bool get tieneDetalle => celular.isNotEmpty || destino.isNotEmpty;
 
   /// Como lectura de comprobante: orden y código confirmados (texto exacto),
   /// para reutilizar [aplicarLectura] y [candidatasShalom].
@@ -201,11 +224,7 @@ List<PropuestaShalomPro> propuestasShalomPro(
   required List<OrdenAgrupada> pendientes,
   required Set<String> ordenesGuardadas,
 }) {
-  final guardadas = {
-    ...ordenesGuardadas,
-    for (final p in pendientes)
-      if ((p.shalomOrden ?? '').trim().isNotEmpty) p.shalomOrden!.trim(),
-  };
+  final guardadas = ordenesYaGuardadas(pendientes, ordenesGuardadas);
   final sinComprobante =
       pendientes.where((p) => (p.shalomOrden ?? '').trim().isEmpty).toList();
   final usadas = <String>{};
@@ -230,11 +249,57 @@ List<PropuestaShalomPro> propuestasShalomPro(
   ];
 }
 
+/// Órdenes Shalom que ya están en alguna venta: las de [pendientes] más
+/// [ordenesGuardadas]. A esas ni se les abre "Ver detalle" ni se proponen.
+Set<String> ordenesYaGuardadas(
+  List<OrdenAgrupada> pendientes,
+  Set<String> ordenesGuardadas,
+) =>
+    {
+      ...ordenesGuardadas,
+      for (final p in pendientes)
+        if ((p.shalomOrden ?? '').trim().isNotEmpty) p.shalomOrden!.trim(),
+    };
+
+/// Orden → idCompra de la venta propuesta para cada envío elegido en la
+/// lista, para [TandaShalom.dePro].
+Map<String, String> ventasPropuestas(List<PropuestaShalomPro> elegidas) => {
+      for (final p in elegidas)
+        if (p.venta case final v?) p.envio.orden: v.idCompra,
+    };
+
+/// Venta a elegir sola en el sheet para un envío de Shalom Pro: la que la
+/// lista propuso ([propuesta]) si sigue entre las [candidatas]; si no, la
+/// elección automática de siempre sin las [reservadas] para los envíos que
+/// vienen después en la tanda ni las que ya tienen comprobante (esas se
+/// pueden elegir a mano, pero nunca solas).
+OrdenAgrupada? ventaParaEnvioPro({
+  required List<CandidataShalom> candidatas,
+  String? propuesta,
+  Set<String> reservadas = const {},
+}) {
+  if (propuesta != null) {
+    for (final c in candidatas) {
+      if (c.orden.idCompra == propuesta) return c.orden;
+    }
+  }
+  return eleccionAutomatica([
+    for (final c in candidatas)
+      if (!reservadas.contains(c.orden.idCompra) &&
+          (c.orden.shalomOrden ?? '').trim().isEmpty)
+        c,
+  ]);
+}
+
 /// Lee "Seguimiento de envíos": la tabla de escritorio (`.shipment-row`) y,
 /// si no está, las tarjetas de celular (`.shipment-card`); las dos vistas
 /// están siempre en la página y una va oculta. Por cada envío abre "Ver
 /// detalle" para sacar celular y destino, con tope de tiempo: sin detalle
 /// solo se pierde ayuda para elegir la venta, nunca orden ni código.
+/// Argumento `saltar` (lista de órdenes): a esas no se les abre el
+/// detalle (ya guardadas, o con detalle leído antes en esta sesión), así el
+/// tiempo se va en los envíos nuevos. Avisa el avance por
+/// [handlerProgresoShalomPro].
 ///
 /// Devuelve `{sesion, vista, filas, envios: [{estado, orden, codigo, nombre,
 /// dni, fecha, celular, destino}]}`. Para `callAsyncJavaScript`: el cuerpo de
@@ -247,6 +312,15 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 const texto = (el) => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
 const hijos = (el) => (el ? [...el.children].map(texto) : []);
 const pideSesion = () => !!document.querySelector('input[type="password"]');
+// La orden de 9 dígitos de un texto como "N° Orden: 123456789".
+const nueve = (t) => ((t || '').replace(/\s/g, '').match(/(?<!\d)\d{9}(?!\d)/) || [''])[0];
+const yaGuardadas = new Set(typeof saltar !== 'undefined' && Array.isArray(saltar) ? saltar : []);
+const avisar = (n, total) => {
+  try {
+    const p = window.flutter_inappwebview.callHandler('progresoShalomPro', n, total);
+    if (p && p.catch) p.catch(() => {});
+  } catch (_) {}
+};
 
 // Vue trae los envíos después de abrir la página: esperar hasta ~8 s.
 let filas = [];
@@ -362,15 +436,19 @@ const detallePanel = async (e) => {
 };
 
 // "Ver detalle" de la vista que se ve (tarjeta en celular, panel en
-// escritorio; si una falla, la otra). Como mucho 60 s en total; si los 2
-// primeros no abren (o 3 seguidos), se deja y se devuelve lo de la lista.
+// escritorio; si una falla, la otra), solo de los que no vienen en `saltar`.
+// Como mucho 60 s en total; si los 2 primeros no abren (o 3 seguidos), se
+// deja y se devuelve lo de la lista.
+const porVer = envios.filter((e) => e.orden && !yaGuardadas.has(nueve(e.orden)));
 const inicio = Date.now();
 let fallidos = 0;
 let seguidos = 0;
 let abiertos = 0;
-for (const e of envios) {
-  if (!e.orden || Date.now() - inicio > 60000) continue;
+for (let i = 0; i < porVer.length; i++) {
+  const e = porVer[i];
+  if (Date.now() - inicio > 60000) break;
   if ((fallidos >= 2 && abiertos === 0) || seguidos >= 3) break;
+  avisar(i + 1, porVer.length);
   let ok = false;
   try {
     const c = tarjetaDe[e.orden];

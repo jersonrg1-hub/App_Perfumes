@@ -14,6 +14,7 @@ import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:perfuteca/core/utils/comprobante_shalom.dart';
+import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
@@ -286,7 +287,9 @@ const _ventasRecientesShalom = 300;
 /// Órdenes Shalom ya guardadas en alguna venta: las que recuerda este
 /// celular más las de las ventas recientes, entregadas incluidas (siguen en
 /// Seguimiento hasta que la clienta recoge). Si la API falla, solo las del
-/// celular: a lo más vuelve a proponer alguna, sin marcar.
+/// celular: a lo más vuelve a proponer alguna, sin marcar. Con tope de
+/// tiempo: si Render está despertando no se queda esperando (con los
+/// reintentos podría pasar de un minuto).
 /// Usar con `ref.refresh(...future)` para leerlas frescas cada vez.
 final ordenesShalomYaGuardadasProvider = FutureProvider<Set<String>>((ref) async {
   final delCelular = await ref
@@ -296,7 +299,8 @@ final ordenesShalomYaGuardadasProvider = FutureProvider<Set<String>>((ref) async
   try {
     final page = await ref
         .read(ventasRepositoryProvider)
-        .getVentas(limit: _ventasRecientesShalom, bypassCache: true);
+        .getVentas(limit: _ventasRecientesShalom, bypassCache: true)
+        .timeout(const Duration(seconds: 25));
     return {
       ...delCelular,
       for (final v in page.items)
@@ -306,6 +310,12 @@ final ordenesShalomYaGuardadasProvider = FutureProvider<Set<String>>((ref) async
     return delCelular;
   }
 });
+
+/// Detalle (celular y destino) de los envíos de Shalom Pro ya leídos, por
+/// orden, mientras la app siga abierta: al volver a leer no se abre otra vez
+/// su "Ver detalle". Solo en memoria.
+final detallesShalomProProvider =
+    Provider<Map<String, EnvioShalomPro>>((ref) => <String, EnvioShalomPro>{});
 
 // ── Guardar y enviar ──────────────────────────────────────────────────────────
 

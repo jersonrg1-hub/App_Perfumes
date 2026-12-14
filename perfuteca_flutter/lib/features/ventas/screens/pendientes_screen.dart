@@ -11,6 +11,7 @@ import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/features/ventas/widgets/editar_datos_venta_sheet.dart';
 import 'package:perfuteca/features/ventas/widgets/datos_shalom.dart';
 import 'package:perfuteca/features/ventas/widgets/envio_shalom_sheet.dart';
+import 'package:perfuteca/features/ventas/widgets/selector_grupo_envio.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/perfume.dart';
 import 'package:perfuteca/theme/app_colors.dart';
@@ -106,7 +107,7 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
           yaAnimadas: _yaAnimadas,
           vacioTitulo: 'Sin pendientes por ${grupo.label}',
           mostrarEscaner: grupo == GrupoEnvio.shalom,
-          selector: _SelectorEnvio(
+          selector: SelectorGrupoEnvio(
             grupos: grupos,
             seleccionado: grupo,
             conteo: {for (final g in grupos) g: pendientes.de(g).length},
@@ -204,61 +205,6 @@ class _ListaOrdenes extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-// ── Selector de tipo de envío ─────────────────────────────────────────────────
-
-class _SelectorEnvio extends StatelessWidget {
-  const _SelectorEnvio({
-    required this.grupos,
-    required this.seleccionado,
-    required this.conteo,
-    required this.onChanged,
-  });
-  final List<GrupoEnvio> grupos;
-  final GrupoEnvio seleccionado;
-  final Map<GrupoEnvio, int> conteo;
-  final ValueChanged<GrupoEnvio> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md, AppSpacing.sm, AppSpacing.md, 0),
-      child: SizedBox(
-        width: double.infinity,
-        child: SegmentedButton<GrupoEnvio>(
-          showSelectedIcon: false,
-          segments: [
-            for (final g in grupos)
-              ButtonSegment(
-                value: g,
-                icon: Icon(
-                  switch (g) {
-                    GrupoEnvio.motorizado => Icons.two_wheeler_rounded,
-                    GrupoEnvio.shalom => Icons.local_shipping_outlined,
-                    GrupoEnvio.otros => Icons.more_horiz_rounded,
-                  },
-                  size: 16,
-                ),
-                label: Text(
-                    conteo[g] == null ? g.label : '${g.label} (${conteo[g]})'),
-              ),
-          ],
-          selected: {seleccionado},
-          onSelectionChanged: (s) => onChanged(s.first),
-          style: SegmentedButton.styleFrom(
-            backgroundColor: AppColors.background,
-            foregroundColor: AppColors.textMuted,
-            selectedForegroundColor: AppColors.primaryDark,
-            selectedBackgroundColor: AppColors.primaryPale,
-            side: const BorderSide(color: AppColors.primaryLight),
-            textStyle: AppTextStyles.body.copyWith(fontWeight: FontWeight.w600),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -367,7 +313,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
           duration: const Duration(seconds: 6),
           content: Text(
             '${entregado ? 'Entregada' : 'Anulada'} · '
-            '#${orden.idCompra} ${orden.comprador ?? ''}'.trim(),
+                    '#${orden.idCompra} ${orden.comprador ?? ''}'
+                .trim(),
           ),
           // La lógica vive en .closed para tener un solo punto de decisión.
           action: SnackBarAction(label: 'Deshacer', onPressed: () {}),
@@ -411,8 +358,9 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
         title: const Text('¿Escaneaste el comprobante?'),
         content: Text(
           '#${orden.idCompra} ${orden.comprador ?? ''} va por Shalom y aún no '
-          'tiene comprobante. Después de marcarlo entregado solo podrás '
-          'agregarlo desde el Historial.'.replaceAll('  ', ' '),
+                  'tiene comprobante. Después de marcarlo entregado solo podrás '
+                  'agregarlo desde el Historial.'
+              .replaceAll('  ', ' '),
         ),
         actions: [
           TextButton(
@@ -699,7 +647,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      onPressed: () => mostrarEnvioShalom(context, orden: orden),
+                      onPressed: () =>
+                          mostrarEnvioShalom(context, orden: orden),
                       icon: Icon(
                         orden.tieneDatosShalom
                             ? Icons.mark_chat_read_outlined
@@ -963,7 +912,7 @@ class _PendientesShimmer extends ConsumerWidget {
     const grupos = [GrupoEnvio.motorizado, GrupoEnvio.shalom];
     return Column(
       children: [
-        _SelectorEnvio(
+        SelectorGrupoEnvio(
           grupos: grupos,
           seleccionado: grupos.contains(elegido) ? elegido! : grupos.first,
           conteo: const {},

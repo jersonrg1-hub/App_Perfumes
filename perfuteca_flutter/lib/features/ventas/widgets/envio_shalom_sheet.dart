@@ -206,9 +206,16 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
 
     final algoLeido =
         leido != null && (leido.orden.isNotEmpty || leido.codigo.isNotEmpty);
-    if (!algoLeido) {
-      _aviso('No pude leer el comprobante. Escribe los datos a mano o toma otra foto.');
-    } else if (_clave.text.isEmpty) {
+    final falta = leido == null || leido.orden.isEmpty || leido.codigo.isEmpty;
+    if (falta) {
+      _avisoLecturaIncompleta(
+        algoLeido
+            ? 'No pude leer ${leido.orden.isEmpty ? 'el Nro. de orden' : 'el código'}. Escríbelo a mano.'
+            : 'No pude leer el comprobante. Escribe los datos a mano o toma otra foto.',
+        leido?.texto ?? '',
+      );
+    }
+    if (algoLeido && _clave.text.isEmpty) {
       // La clave es lo único que falta escribir. Tras el frame: el campo
       // estaba deshabilitado mientras se leía y aún no acepta el foco.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -299,6 +306,47 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       content: Text(texto),
       backgroundColor: error ? AppColors.error : null,
     ));
+  }
+
+  /// Aviso de lectura incompleta con "Ver texto": muestra lo que leyó el OCR
+  /// para poder copiarlo y ver qué letra confundió.
+  void _avisoLecturaIncompleta(String mensaje, String textoOcr) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(mensaje),
+      duration: const Duration(seconds: 6),
+      action: textoOcr.trim().isEmpty
+          ? null
+          : SnackBarAction(
+              label: 'Ver texto',
+              onPressed: () {
+                if (mounted) _mostrarTextoOcr(textoOcr);
+              },
+            ),
+    ));
+  }
+
+  void _mostrarTextoOcr(String texto) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Texto leído'),
+        content: SingleChildScrollView(child: SelectableText(texto)),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: texto));
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('Copiar'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override

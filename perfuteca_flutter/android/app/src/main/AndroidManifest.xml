@@ -49,6 +49,10 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https"/>
         </intent>
+        <!-- image_picker: app de cámara para la foto del comprobante Shalom -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
+        </intent>
         <!-- url_launcher: abrir WhatsApp directo -->
         <package android:name="com.whatsapp"/>
         <package android:name="com.whatsapp.w4b"/>

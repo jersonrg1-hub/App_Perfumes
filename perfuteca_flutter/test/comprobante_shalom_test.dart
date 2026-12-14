@@ -98,6 +98,13 @@ void main() {
       expect(c.destinatario, isEmpty);
     });
 
+    test('sin DNI después del nombre no se traga el resto del texto', () {
+      final c = parsearComprobanteShalom(
+          'DATOS DEL DESTINATARIO\nNombre: SALAZAR VEGA ANA\n${'X ' * 100}');
+      expect(c.destinatario.length, lessThanOrEqualTo(60));
+      expect(c.destinatario, startsWith('SALAZAR VEGA ANA'));
+    });
+
     test('la zona del destino no incluye el origen ni el remitente', () {
       final c = parsearComprobanteShalom(_ana);
       expect(c.zonaDestino, contains('VICENTE'));

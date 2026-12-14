@@ -6,6 +6,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -58,6 +59,8 @@ class ComprobantesShalomStore {
     final dir = await _dir();
     final destino = '${dir.path}/$idCompra.jpg';
     if (origen != destino) await File(origen).copy(destino);
+    // Image.file cachea por ruta: sin esto se seguiría viendo la foto anterior.
+    await FileImage(File(destino)).evict();
     await _limpiarViejas(dir);
     return destino;
   }

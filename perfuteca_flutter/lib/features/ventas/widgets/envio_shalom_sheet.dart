@@ -54,6 +54,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   List<CandidataShalom>? _candidatas;
   OrdenAgrupada? _elegida;
 
+  /// Con la venta ya elegida (desde la tarjeta): el comprobante leído no se
+  /// parece a esa venta. Evita mandarle a una clienta el paquete de otra.
+  bool _noCoincide = false;
+
   @override
   void initState() {
     super.initState();
@@ -110,6 +114,9 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
         _candidatas = candidatasShalom(leido, _pendientesShalom);
         final primera = _candidatas!.firstOrNull;
         _elegida = primera != null && primera.esProbable ? primera.orden : null;
+      } else {
+        _noCoincide = leido.destinatario.isNotEmpty &&
+            !candidatasShalom(leido, [widget.orden!]).first.esProbable;
       }
     });
     if (leido == null || (leido.orden.isEmpty && leido.codigo.isEmpty)) {
@@ -249,6 +256,23 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               ],
               const SizedBox(height: AppSpacing.lg),
 
+              if (_noCoincide) ...[
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningSurface,
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                  ),
+                  child: Text(
+                    'Ojo: el comprobante parece ser de ${_leido!.destinatario}, '
+                    'no de ${widget.orden!.comprador ?? 'esta clienta'}. '
+                    'Revisa antes de guardar.',
+                    style: AppTextStyles.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
+
               // ── Venta ────────────────────────────────────────
               if (widget.orden == null) ...[
                 _SelectorVenta(
@@ -378,11 +402,16 @@ class _SelectorVenta extends StatelessWidget {
       );
     }
     final sinCoincidencia = buscada && !candidatas.first.esProbable;
-    return DropdownButtonFormField<OrdenAgrupada>(
+    // Valor = idCompra, no la OrdenAgrupada: si la lista de pendientes se
+    // recarga con el sheet abierto, las instancias cambian y el Dropdown
+    // fallaría por no encontrar el valor elegido entre sus ítems.
+    final porId = {for (final c in candidatas) c.orden.idCompra: c.orden};
+    final idElegido = porId.containsKey(elegida?.idCompra) ? elegida!.idCompra : null;
+    return DropdownButtonFormField<String>(
       // Key por elegida: el valor inicial del FormField se fija al crearlo,
       // y la lectura del comprobante cambia la venta elegida desde afuera.
-      key: ValueKey(elegida?.idCompra),
-      initialValue: elegida,
+      key: ValueKey(idElegido),
+      initialValue: idElegido,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: 'Venta',
@@ -397,7 +426,7 @@ class _SelectorVenta extends StatelessWidget {
       items: [
         for (final c in candidatas)
           DropdownMenuItem(
-            value: c.orden,
+            value: c.orden.idCompra,
             child: Text(
               '${c.esProbable ? '✓ ' : ''}#${c.orden.idCompra} · '
               '${c.orden.comprador ?? '—'} · ${c.orden.direccion ?? ''}',
@@ -405,7 +434,7 @@ class _SelectorVenta extends StatelessWidget {
             ),
           ),
       ],
-      onChanged: enabled ? onChanged : null,
+      onChanged: enabled ? (id) => onChanged(porId[id]) : null,
       validator: (v) => v == null ? 'Elige la venta' : null,
     );
   }

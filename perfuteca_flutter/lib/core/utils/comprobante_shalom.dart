@@ -66,7 +66,9 @@ ComprobanteShalom parsearComprobanteShalom(String texto) {
   // Nombre y teléfono: los del destinatario, no los del remitente.
   final iDest = t.indexOf('DESTINATARIO');
   final bloqueDest = iDest >= 0 ? t.substring(iDest) : '';
-  final destinatario = _unirEspacios(_reNombre.firstMatch(bloqueDest)?.group(1) ?? '');
+  var destinatario = _unirEspacios(_reNombre.firstMatch(bloqueDest)?.group(1) ?? '');
+  // Sin "DNI" después (OCR incompleto) la captura llegaría al final del texto.
+  if (destinatario.length > 60) destinatario = destinatario.substring(0, 60);
   final telefono = _reTelefono.firstMatch(bloqueDest)?.group(1) ?? '';
 
   return ComprobanteShalom(

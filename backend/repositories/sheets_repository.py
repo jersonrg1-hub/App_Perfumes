@@ -242,7 +242,8 @@ class SheetsRepository:
             for col in ["Precio_Cobrado", "Ml_Vendido", "precio", "cantidad", "total", "ml"]:
                 if col in df.columns:
                     df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
-            for col in ["ID_Compra", "ID_Perfume", "Comprador", "Celular"]:
+            for col in ["ID_Compra", "ID_Perfume", "Comprador", "Celular",
+                        "Shalom_Orden", "Shalom_Codigo", "Shalom_Clave"]:
                 if col in df.columns:
                     df[col] = df[col].astype(str)
             df["fila_sheet"] = range(2, len(df) + 2)

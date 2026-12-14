@@ -19,8 +19,8 @@ def _repo_fake():
 
 
 def test_columna_agradecido_es_la_14_despues_de_alias():
-    assert COLUMNAS_VENTAS[-1] == "Agradecido"
-    assert COLUMNAS_VENTAS[-2] == "alias"
+    assert COLUMNAS_VENTAS[13] == "Agradecido"
+    assert COLUMNAS_VENTAS[12] == "alias"
     assert COL_AGRADECIDO_NUM == 14
 
 
@@ -44,7 +44,8 @@ def test_register_complete_sale_escribe_agradecido_vacio():
             pass  # update_stock_batch falla con catálogo mockeado — irrelevante acá
 
     filas = ws.append_rows.call_args[0][0]
-    assert len(filas[0]) == len(COLUMNAS_VENTAS)
+    # Una venta nueva llena A-N; las columnas Shalom (O-Q) quedan vacías.
+    assert len(filas[0]) == COL_AGRADECIDO_NUM
     assert filas[0][13] == ""
 
 

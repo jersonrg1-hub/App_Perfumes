@@ -98,9 +98,15 @@ class VentaResponse(BaseModel):
     fila_sheet: Optional[int] = None
     alias: Optional[str] = None
     agradecido: Optional[str] = None
+    shalom_orden: Optional[str] = None
+    shalom_codigo: Optional[str] = None
+    shalom_clave: Optional[str] = None
     compras_cliente: Optional[int] = None  # solo en GET /por-agradecer
 
-    @field_validator("id_compra", "celular", "id_perfume", "comprador", mode="before")
+    @field_validator(
+        "id_compra", "celular", "id_perfume", "comprador",
+        "shalom_orden", "shalom_codigo", "shalom_clave", mode="before",
+    )
     @classmethod
     def _coerce_str(cls, v):
         """Sheets puede devolver columnas numéricas (ej. ID_Perfume=39) como int, no str."""
@@ -265,6 +271,32 @@ class EdicionVentaUpdate(BaseModel):
         if self.comprador is None and self.direccion is None:
             raise ValueError("Debe enviar comprador o direccion")
         return self
+
+
+class ShalomEnvioUpdate(BaseModel):
+    """Body para PUT /ventas/{id}/shalom. Orden y código salen del
+    comprobante (lectura en Flutter); la clave la escribe la usuaria."""
+    orden: str = Field(..., description="Nro. de orden, solo dígitos")
+    codigo: str = Field(..., description="Código del comprobante")
+    clave: str = Field(..., description="Clave secreta para recoger el envío")
+    filas_sheet: list[FilaSheet] = Field(
+        ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
+    )
+
+    @field_validator("orden", "codigo", "clave")
+    @classmethod
+    def _no_vacio(cls, v: str) -> str:
+        v = v.strip().upper()
+        if not v:
+            raise ValueError("no puede estar vacío")
+        return v
+
+    @field_validator("orden")
+    @classmethod
+    def _solo_digitos(cls, v: str) -> str:
+        if not v.isdigit():
+            raise ValueError("el Nro. de orden solo lleva números")
+        return v
 
 
 # ── Cotizaciones — Requests ───────────────────────────────────────────────────

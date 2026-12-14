@@ -40,7 +40,7 @@ Spreadsheet: **"PERFUMES PYTHON"**
 | Hoja | Propósito |
 |---|---|
 | `Catalogo` | `Marca`, `Nombre`, `ID_Perfume`, `Precio_2ml`, `Precio_5ml`, `Precio_10ml`, `Stock_ml` |
-| `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado`, `alias`, `Agradecido` |
+| `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado`, `alias`, `Agradecido`, `Shalom_Orden`, `Shalom_Codigo`, `Shalom_Clave` (O-Q, texto; una venta nueva las deja vacías) |
 | `Cotizaciones` | `ID_Cotizacion`, `Fecha`, `Celular`, `Items`, `Total`, `Estado`, `alias` |
 | `Precios_Completos` | `ID_Perfume`, `Ml`, `Precio` (frascos completos; filas sin `ID_Perfume` se descartan) |
 
@@ -101,6 +101,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 | POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |
 | PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente |
 | PUT | `/api/v1/ventas/{id}/agradecimiento` | X-API-Key | Agradecido = Enviado/Omitido/Pendiente |
+| PUT | `/api/v1/ventas/{id}/shalom` | X-API-Key | Guardar Nro. de orden, código y clave del envío Shalom en todas las filas de la orden (texto con apóstrofo) |
 | PUT | `/api/v1/ventas/{id}/datos` | X-API-Key | Corregir solo `comprador` y/o `direccion` (Title Case) en todas las filas de la orden |
 | GET | `/api/v1/cotizaciones/` | X-API-Key | Lista cotizaciones paginada |
 | GET | `/api/v1/cotizaciones/cliente/{celular}` | X-API-Key | Cotizaciones de un cliente |
@@ -114,7 +115,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 ## Cache (todo en `dependencies.py`)
 
 - Catálogo + completos: TTL 30 min — catálogo se invalida al registrar/anular venta; `PUT /{id}/stock` **parchea** `Stock_ml` en memoria (`parchear_cache_catalogo_stock`)
-- Ventas: TTL 5 min — POST invalida; PUT estado/agradecimiento/datos **parchea** el df en memoria (`parchear_cache_ventas`) en vez de releer la hoja
+- Ventas: TTL 5 min — POST invalida; PUT estado/agradecimiento/datos/shalom **parchea** el df en memoria (`parchear_cache_ventas`) en vez de releer la hoja
 - Cotizaciones: TTL 5 min — invalida al POST/PUT; la primera recarga de cada día (Lima) vence las cotizaciones viejas con `update_quotes_status_batch` (1 `batch_update`, best-effort: si falla, reintenta en la próxima recarga); PUT ubica fila + Estado actual con `repo.find_quote()` (1 `batch_get` de columnas ID y Estado, fresco); la conversión a venta sí usa `fetch_quotes()` fresco porque necesita Estado
 - Getters/invalidadores comparten `_leer_o_cargar` / `_vaciar` (un lock por caché).
 - `get_image_url` memoizado (`lru_cache`); `construir_image_index` limpia esa caché.

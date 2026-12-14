@@ -53,6 +53,7 @@ dependencies:
   image_picker: ^1.2.4
   share_plus: ^13.3.1
   google_mlkit_document_scanner: ^0.5.0
+  flutter_inappwebview: ^6.1.5
 
 dev_dependencies:
   flutter_test:

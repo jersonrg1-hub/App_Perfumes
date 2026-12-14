@@ -10,6 +10,7 @@ import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/features/ventas/widgets/editar_datos_venta_sheet.dart';
 import 'package:perfuteca/features/ventas/widgets/cambio_estado_snackbar.dart';
 import 'package:perfuteca/features/ventas/widgets/datos_shalom.dart';
+import 'package:perfuteca/features/ventas/screens/shalom_pro_screen.dart';
 import 'package:perfuteca/features/ventas/widgets/envio_shalom_sheet.dart';
 import 'package:perfuteca/features/ventas/widgets/selector_grupo_envio.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
@@ -157,15 +158,26 @@ class _ListaOrdenes extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(
                 AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.tonalIcon(
-                onPressed: () => mostrarEnvioShalom(context),
-                icon: const Icon(Icons.document_scanner_outlined, size: 18),
-                label: Text(sinComprobante == 0
-                    ? 'Escanear comprobante Shalom'
-                    : 'Escanear comprobante · faltan $sinComprobante'),
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => mostrarEnvioShalom(context),
+                    icon: const Icon(Icons.document_scanner_outlined, size: 18),
+                    label: Text(sinComprobante == 0
+                        ? 'Escanear Shalom'
+                        : 'Escanear · faltan $sinComprobante'),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => traerDeShalomPro(context),
+                    icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                    label: const Text('Traer de Shalom Pro'),
+                  ),
+                ),
+              ],
             ),
           ),
         Expanded(

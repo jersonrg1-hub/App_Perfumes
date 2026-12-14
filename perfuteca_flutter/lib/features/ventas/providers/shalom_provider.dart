@@ -252,6 +252,33 @@ class UltimaOrdenShalomStore {
 final ultimaOrdenShalomStoreProvider =
     Provider<UltimaOrdenShalomStore>((ref) => UltimaOrdenShalomStore());
 
+/// Órdenes Shalom guardadas desde este celular (las últimas
+/// [_maximo]): al traer envíos de Shalom Pro no se vuelven a proponer los
+/// que ya se guardaron, aunque la venta ya no esté en Pendientes.
+class OrdenesShalomGuardadasStore {
+  static const _k = 'shalom_ordenes_guardadas';
+  static const _maximo = 300;
+
+  Future<Set<String>> leer() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getStringList(_k) ?? const <String>[]).toSet();
+  }
+
+  Future<void> recordar(String orden) async {
+    if (orden.trim().isEmpty) return;
+    final p = await SharedPreferences.getInstance();
+    final lista = [
+      ...(p.getStringList(_k) ?? const <String>[]).where((o) => o != orden),
+      orden,
+    ];
+    await p.setStringList(
+        _k, lista.length > _maximo ? lista.sublist(lista.length - _maximo) : lista);
+  }
+}
+
+final ordenesShalomGuardadasStoreProvider = Provider<OrdenesShalomGuardadasStore>(
+    (ref) => OrdenesShalomGuardadasStore());
+
 // ── Guardar y enviar ──────────────────────────────────────────────────────────
 
 class EnvioShalomNotifier extends Notifier<void> {
@@ -296,6 +323,7 @@ class EnvioShalomNotifier extends Notifier<void> {
 
     try {
       await ref.read(ultimaOrdenShalomStoreProvider).recordar(nroOrden);
+      await ref.read(ordenesShalomGuardadasStoreProvider).recordar(nroOrden);
     } catch (_) {
       // Solo sirve para avisar: nunca debe impedir guardar.
     }

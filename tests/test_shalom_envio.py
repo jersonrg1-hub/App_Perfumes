@@ -142,3 +142,29 @@ def test_guardar_shalom_error_sheets_500():
             ventas_route.guardar_envio_shalom("V1", _body(), repo=repo)
     assert exc.value.status_code == 500
     parche.assert_not_called()
+
+
+def test_fetch_sales_conserva_ceros_a_la_izquierda():
+    """gspread convierte el texto "0482" en el número 482 al leer
+    (numericise): las columnas Shalom deben quedar fuera de esa conversión."""
+    import gspread.utils
+
+    fila = ["V1", "Pendiente", "100000001", "0T93", "0482"]
+    encabezados = ["ID_Compra", "Estado", "Shalom_Orden", "Shalom_Codigo", "Shalom_Clave"]
+
+    def get_all_records(value_render_option=None, numericise_ignore=()):
+        # Igual que gspread: índices 1-based de columnas a no convertir,
+        # contados sobre la hoja real (Shalom = O-Q).
+        ignore = {i - (COL_SHALOM_ORDEN_NUM - 3) for i in numericise_ignore}
+        valores = gspread.utils.numericise_all(fila, ignore=ignore)
+        return [dict(zip(encabezados, valores))]
+
+    hoja = MagicMock()
+    hoja.get_all_records.side_effect = get_all_records
+    repo = SheetsRepository.__new__(SheetsRepository)
+    with patch.object(repo, "_get_worksheet", return_value=hoja), \
+         patch.object(repo, "_ejecutar_con_reintento", side_effect=lambda f, _c: f()):
+        df = repo.fetch_sales()
+    assert df.loc[0, "Shalom_Clave"] == "0482"
+    assert df.loc[0, "Shalom_Codigo"] == "0T93"
+    assert df.loc[0, "Shalom_Orden"] == "100000001"

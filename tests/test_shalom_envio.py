@@ -43,6 +43,18 @@ def test_modelo_orden_solo_digitos():
         ShalomEnvioUpdate(orden="10000A001", codigo="K7PX", clave="4821", filas_sheet=[2])
 
 
+@pytest.mark.parametrize("codigo", ["K7P", "K7PX1", "K7-X", "K7 X", "ＫＸ７Ｐ"])
+def test_modelo_codigo_4_alfanumericos(codigo):
+    with pytest.raises(ValidationError):
+        ShalomEnvioUpdate(orden="100000001", codigo=codigo, clave="4821", filas_sheet=[2])
+
+
+@pytest.mark.parametrize("codigo", ["K7PX", "4821", "abcd"])
+def test_modelo_codigo_valido(codigo):
+    b = ShalomEnvioUpdate(orden="100000001", codigo=codigo, clave="4821", filas_sheet=[2])
+    assert b.codigo == codigo.upper()
+
+
 @pytest.mark.parametrize("clave", ["1", "482", "48210", "48A1", "４８２１"])
 def test_modelo_clave_4_numeros(clave):
     with pytest.raises(ValidationError):

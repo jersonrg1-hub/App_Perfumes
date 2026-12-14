@@ -9,6 +9,7 @@ import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.
     show nowPeru;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/features/ventas/widgets/editar_datos_venta_sheet.dart';
+import 'package:perfuteca/features/ventas/widgets/envio_shalom_sheet.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/perfume.dart';
 import 'package:perfuteca/theme/app_colors.dart';
@@ -103,6 +104,7 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
           onRefresh: onRefresh,
           yaAnimadas: _yaAnimadas,
           vacioTitulo: 'Sin pendientes por ${grupo.label}',
+          mostrarEscaner: grupo == GrupoEnvio.shalom,
           selector: _SelectorEnvio(
             grupos: grupos,
             seleccionado: grupo,
@@ -126,6 +128,7 @@ class _ListaOrdenes extends StatelessWidget {
     required this.yaAnimadas,
     required this.selector,
     required this.vacioTitulo,
+    this.mostrarEscaner = false,
   });
   final List<OrdenAgrupada> ordenes;
   final Map<String, Perfume> perfumesMap;
@@ -133,6 +136,9 @@ class _ListaOrdenes extends StatelessWidget {
   final Set<String> yaAnimadas;
   final Widget selector;
   final String vacioTitulo;
+
+  /// Botón "Escanear comprobante" (solo en el grupo Shalom con pedidos).
+  final bool mostrarEscaner;
 
   @override
   Widget build(BuildContext context) {
@@ -142,6 +148,19 @@ class _ListaOrdenes extends StatelessWidget {
       children: [
         selector,
         _ResumenBanner(cantidad: ordenes.length, total: totalPendiente),
+        if (mostrarEscaner && ordenes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                onPressed: () => mostrarEnvioShalom(context),
+                icon: const Icon(Icons.document_scanner_outlined, size: 18),
+                label: const Text('Escanear comprobante Shalom'),
+              ),
+            ),
+          ),
         Expanded(
           child: RefreshIndicator(
             color: AppColors.primary,
@@ -565,6 +584,17 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                       color: AppColors.goldLight,
                       textColor: AppColors.gold,
                     ),
+                    if (orden.tieneDatosShalom) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      Flexible(
+                        child: _InfoChip(
+                          icon: Icons.tag_rounded,
+                          label: orden.shalomOrden!,
+                          color: AppColors.successSurface,
+                          textColor: AppColors.success,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
@@ -615,6 +645,30 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
             padding: const EdgeInsets.all(AppSpacing.md),
             child: Column(
               children: [
+                if (GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.shalom) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => mostrarEnvioShalom(context, orden: orden),
+                      icon: Icon(
+                        orden.tieneDatosShalom
+                            ? Icons.mark_chat_read_outlined
+                            : Icons.document_scanner_outlined,
+                        size: 16,
+                      ),
+                      label: Text(orden.tieneDatosShalom
+                          ? 'Comprobante Shalom · reenviar'
+                          : 'Agregar comprobante Shalom'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryDark,
+                        side: const BorderSide(color: AppColors.primaryLight),
+                        padding:
+                            const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(

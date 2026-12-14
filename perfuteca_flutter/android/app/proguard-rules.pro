@@ -25,3 +25,10 @@
 # Mantener clases de excepciones para stack traces legibles
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# ML Kit text recognition: solo se empaqueta el modelo latino; los demás
+# scripts son compileOnly en el plugin y R8 no debe exigir sus clases.
+-dontwarn com.google.mlkit.vision.text.chinese.**
+-dontwarn com.google.mlkit.vision.text.devanagari.**
+-dontwarn com.google.mlkit.vision.text.japanese.**
+-dontwarn com.google.mlkit.vision.text.korean.**

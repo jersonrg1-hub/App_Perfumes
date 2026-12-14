@@ -201,6 +201,30 @@ class VentasRepository {
     }
   }
 
+  /// Guarda Nro. de orden, código y clave del envío Shalom en todas las
+  /// filas de la orden.
+  Future<void> guardarEnvioShalom({
+    required String idVenta,
+    required List<int> filasSheet,
+    required String orden,
+    required String codigo,
+    required String clave,
+  }) async {
+    try {
+      await _dio.put<dynamic>(
+        ApiConstants.ventaShalom(idVenta),
+        data: {
+          'filas_sheet': filasSheet,
+          'orden': orden,
+          'codigo': codigo,
+          'clave': clave,
+        },
+      );
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+
   /// valor: 'Enviado' | 'Omitido' | 'Pendiente' (deshacer).
   Future<void> marcarAgradecimiento({
     required String idVenta,

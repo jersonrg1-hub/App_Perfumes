@@ -235,6 +235,24 @@ String _normalizar(String s) {
 
 String _unirEspacios(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
+// ── Campos al cambiar de foto ─────────────────────────────────────────────────
+
+/// Valor de un campo (orden o código) tras leer una foto nueva.
+/// [actual] = lo que muestra el campo; [leido] = lo que trae la foto nueva
+/// ('' si no se encontró); [deFotoAnterior] = lo que puso la lectura de la
+/// foto anterior ('' si ninguna). Lo leído manda; si no se leyó nada, se
+/// borra lo que venía de la otra foto (es de otro comprobante) y se conserva
+/// lo escrito a mano o ya guardado.
+String campoTrasNuevaFoto({
+  required String actual,
+  required String leido,
+  required String deFotoAnterior,
+}) {
+  if (leido.isNotEmpty) return leido;
+  if (deFotoAnterior.isNotEmpty && actual.trim() == deFotoAnterior) return '';
+  return actual;
+}
+
 // ── Clave ─────────────────────────────────────────────────────────────────────
 
 /// La clave de Shalom son siempre 4 números.

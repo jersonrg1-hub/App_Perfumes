@@ -201,6 +201,29 @@ void main() {
     });
   });
 
+  group('campoTrasNuevaFoto', () {
+    test('lo leído en la foto nueva manda', () {
+      expect(
+          campoTrasNuevaFoto(actual: '111', leido: '222', deFotoAnterior: '111'),
+          '222');
+    });
+    test('no leído: se borra lo que venía de la foto anterior', () {
+      expect(
+          campoTrasNuevaFoto(actual: '111', leido: '', deFotoAnterior: '111'),
+          '');
+    });
+    test('no leído: se conserva lo escrito a mano', () {
+      expect(
+          campoTrasNuevaFoto(actual: '999', leido: '', deFotoAnterior: '111'),
+          '999');
+    });
+    test('no leído y sin foto anterior: se conserva lo guardado', () {
+      expect(
+          campoTrasNuevaFoto(actual: '555', leido: '', deFotoAnterior: ''),
+          '555');
+    });
+  });
+
   test('clave: exactamente 4 números', () {
     expect(validarClaveShalom('0482'), isNull);
     expect(validarClaveShalom(' 4821 '), isNull);

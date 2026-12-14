@@ -8,6 +8,8 @@ import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart'
     show nowPeru;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
+import 'package:perfuteca/features/ventas/widgets/datos_shalom.dart';
+import 'package:perfuteca/features/ventas/widgets/envio_shalom_sheet.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/perfume.dart';
 import 'package:perfuteca/models/venta.dart';
@@ -591,6 +593,8 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                               ),
                             );
                           }(),
+                          if (_muestraShalom(orden))
+                            _SeccionShalom(orden: orden),
                           const Divider(height: AppSpacing.md),
                           ...orden.itemsConNormId.map((entry) {
                             final item = entry.item;
@@ -640,6 +644,55 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Shalom no anulado: ahí se ven/reenvían los datos del comprobante, o se
+/// agrega si se marcó entregado sin escanearlo.
+bool _muestraShalom(OrdenAgrupada orden) =>
+    GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.shalom &&
+    orden.estado?.toLowerCase() != 'anulado';
+
+class _SeccionShalom extends StatelessWidget {
+  const _SeccionShalom({required this.orden});
+  final OrdenAgrupada orden;
+
+  @override
+  Widget build(BuildContext context) {
+    final tiene = orden.tieneDatosShalom;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'SHALOM',
+            style: AppTextStyles.priceLabel.copyWith(color: AppColors.textFaint),
+          ),
+          if (tiene) ...[
+            const SizedBox(height: AppSpacing.xs),
+            DatosShalomLista(orden: orden),
+          ],
+          const SizedBox(height: AppSpacing.xs),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => mostrarEnvioShalom(context, orden: orden),
+              icon: Icon(
+                tiene ? Icons.send_rounded : Icons.document_scanner_outlined,
+                size: 16,
+              ),
+              label: Text(
+                  tiene ? 'Reenviar comprobante' : 'Agregar comprobante Shalom'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primaryDark,
+                side: const BorderSide(color: AppColors.primaryLight),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

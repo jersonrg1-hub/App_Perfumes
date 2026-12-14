@@ -14,9 +14,14 @@ import 'package:perfuteca/theme/app_text_styles.dart';
 
 /// Comprobante Shalom de una venta pendiente. Con [orden] la venta ya está
 /// elegida (botón de la tarjeta); sin [orden] se escanea primero y la venta
-/// se busca entre las pendientes de Shalom por nombre y agencia.
-Future<void> mostrarEnvioShalom(BuildContext context, {OrdenAgrupada? orden}) {
-  return showModalBottomSheet<void>(
+/// se busca entre las pendientes de Shalom por nombre y agencia; al guardar
+/// así se ofrece "Escanear otro" (varios paquetes despachados a la vez).
+Future<void> mostrarEnvioShalom(
+  BuildContext context, {
+  OrdenAgrupada? orden,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final r = await showModalBottomSheet<_ResultadoEnvio>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -28,7 +33,26 @@ Future<void> mostrarEnvioShalom(BuildContext context, {OrdenAgrupada? orden}) {
     ),
     builder: (_) => EnvioShalomSheet(orden: orden),
   );
+  if (r == null) return;
+  final escaneo = orden == null;
+  messenger.showSnackBar(SnackBar(
+    content: Text(r.texto),
+    backgroundColor: r.aviso ? AppColors.warning : null,
+    // Más tiempo en modo escaneo: al volver de WhatsApp aún se ve la acción.
+    duration: Duration(seconds: escaneo ? 8 : 4),
+    action: escaneo
+        ? SnackBarAction(
+            label: 'Escanear otro',
+            onPressed: () {
+              if (context.mounted) mostrarEnvioShalom(context);
+            },
+          )
+        : null,
+  ));
 }
+
+/// Lo que devuelve el sheet al cerrarse tras guardar (null = cerrado sin guardar).
+typedef _ResultadoEnvio = ({String texto, bool aviso});
 
 class EnvioShalomSheet extends ConsumerStatefulWidget {
   const EnvioShalomSheet({super.key, this.orden});
@@ -46,6 +70,11 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
 
   /// Foto recién tomada/elegida (aún no guardada en la carpeta de la app).
   String? _fotoNueva;
+
+  /// Lo que puso en cada campo la lectura de la última foto: al cambiar de
+  /// foto se distingue de lo escrito a mano (ver [campoTrasNuevaFoto]).
+  String _ordenDeFoto = '';
+  String _codigoDeFoto = '';
   bool _leyendo = false;
   bool _guardando = false;
 
@@ -105,17 +134,29 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     setState(() {
       _leyendo = false;
       _leido = leido;
-      if (leido == null) return;
-      // Solo se pisa lo que se pudo leer: un campo no encontrado conserva lo
-      // que ya había escrito la usuaria.
-      if (leido.orden.isNotEmpty) _nroOrden.text = leido.orden;
-      if (leido.codigo.isNotEmpty) _codigo.text = leido.codigo;
+      // Lo que se dedujo de la foto anterior no vale para esta: sin lectura
+      // no queda ni el aviso de "otra clienta" ni la venta elegida sola.
+      final ordenLeida = leido?.orden ?? '';
+      final codigoLeido = leido?.codigo ?? '';
+      _nroOrden.text = campoTrasNuevaFoto(
+          actual: _nroOrden.text, leido: ordenLeida, deFotoAnterior: _ordenDeFoto);
+      _codigo.text = campoTrasNuevaFoto(
+          actual: _codigo.text, leido: codigoLeido, deFotoAnterior: _codigoDeFoto);
+      _ordenDeFoto = ordenLeida;
+      _codigoDeFoto = codigoLeido;
       if (widget.orden == null) {
-        _candidatas = candidatasShalom(leido, _pendientesShalom);
-        _elegida = eleccionAutomatica(_candidatas!);
+        if (leido != null) {
+          _candidatas = candidatasShalom(leido, _pendientesShalom);
+          _elegida = eleccionAutomatica(_candidatas!);
+        } else if (_candidatas != null) {
+          // La venta salió de la foto anterior; una elegida a mano sin
+          // ninguna lectura previa se respeta.
+          _candidatas = null;
+          _elegida = null;
+        }
       } else {
         // Solo por nombre: si la agencia se guardó distinta no es motivo de alarma.
-        _noCoincide = !nombreCoincide(leido, widget.orden!);
+        _noCoincide = leido != null && !nombreCoincide(leido, widget.orden!);
       }
     });
     if (leido == null || (leido.orden.isEmpty && leido.codigo.isEmpty)) {
@@ -130,7 +171,6 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     final codigo = _codigo.text.trim().toUpperCase();
     final clave = _clave.text.trim();
     final navigator = Navigator.of(context);
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _guardando = true);
 
     final String? foto;
@@ -162,21 +202,21 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
           rutaFoto: foto,
         );
       } catch (_) {
-        messenger.showSnackBar(const SnackBar(
-          content: Text('Datos guardados, pero no se pudo abrir Compartir. '
-              'El mensaje quedó copiado.'),
-          backgroundColor: AppColors.warning,
+        if (!mounted) return;
+        navigator.pop<_ResultadoEnvio>((
+          texto: 'Datos guardados, pero no se pudo abrir Compartir. '
+              'El mensaje quedó copiado.',
+          aviso: true,
         ));
-        navigator.pop();
         return;
       }
     }
     if (!mounted) return;
-    navigator.pop();
-    messenger.showSnackBar(SnackBar(
-      content: Text(enviar
+    navigator.pop<_ResultadoEnvio>((
+      texto: enviar
           ? 'Datos de #${orden.idCompra} guardados · mensaje copiado'
-          : 'Datos Shalom de #${orden.idCompra} guardados'),
+          : 'Datos Shalom de #${orden.idCompra} guardados',
+      aviso: false,
     ));
   }
 
@@ -271,7 +311,8 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                     borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
                   ),
                   child: Text(
-                    'Ojo: el comprobante parece ser de ${_leido!.destinatario}, '
+                    'Ojo: el comprobante parece ser de '
+                    '${_leido?.destinatario ?? 'otra persona'}, '
                     'no de ${widget.orden!.comprador ?? 'esta clienta'}. '
                     'Revisa antes de guardar.',
                     style: AppTextStyles.bodySmall,

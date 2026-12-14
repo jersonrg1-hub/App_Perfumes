@@ -9,6 +9,7 @@ import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.
     show nowPeru;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/features/ventas/widgets/editar_datos_venta_sheet.dart';
+import 'package:perfuteca/features/ventas/widgets/datos_shalom.dart';
 import 'package:perfuteca/features/ventas/widgets/envio_shalom_sheet.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/perfume.dart';
@@ -395,8 +396,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
   }
 
   /// Pedido Shalom sin comprobante: antes de marcarlo entregado pregunta si
-  /// falta escanearlo — una vez entregado ya no aparece para escanear
-  /// (el escáner solo busca entre pendientes).
+  /// falta escanearlo — una vez entregado el escáner ya no lo encuentra
+  /// (solo busca entre pendientes); queda el botón del Historial.
   Future<void> _marcarEntregado() async {
     final orden = widget.orden;
     final esShalom = GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.shalom;
@@ -410,8 +411,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
         title: const Text('¿Escaneaste el comprobante?'),
         content: Text(
           '#${orden.idCompra} ${orden.comprador ?? ''} va por Shalom y aún no '
-          'tiene comprobante. Después de marcarlo entregado ya no aparecerá '
-          'para escanearlo.'.replaceAll('  ', ' '),
+          'tiene comprobante. Después de marcarlo entregado solo podrás '
+          'agregarlo desde el Historial.'.replaceAll('  ', ' '),
         ),
         actions: [
           TextButton(
@@ -630,11 +631,17 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                     if (orden.tieneDatosShalom) ...[
                       const SizedBox(width: AppSpacing.sm),
                       Flexible(
-                        child: _InfoChip(
-                          icon: Icons.tag_rounded,
-                          label: orden.shalomOrden!,
-                          color: AppColors.successSurface,
-                          textColor: AppColors.success,
+                        // Toca para ver y copiar orden, código y clave.
+                        child: InkWell(
+                          onTap: () => mostrarDatosShalom(context, orden),
+                          borderRadius:
+                              BorderRadius.circular(AppSpacing.radiusSm),
+                          child: _InfoChip(
+                            icon: Icons.tag_rounded,
+                            label: orden.shalomOrden!,
+                            color: AppColors.successSurface,
+                            textColor: AppColors.success,
+                          ),
                         ),
                       ),
                     ],

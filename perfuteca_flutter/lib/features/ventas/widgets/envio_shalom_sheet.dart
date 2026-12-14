@@ -111,6 +111,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   late final _codigo = TextEditingController(text: widget.orden?.shalomCodigo ?? '');
   late final _clave = TextEditingController(text: widget.orden?.shalomClave ?? '');
   final _claveFocus = FocusNode();
+  final _ordenFocus = FocusNode();
+
+  /// La orden más alta ya guardada: si la leída no cuadra, va en ámbar.
+  ({String orden, DateTime fecha})? _ultimaOrden;
 
   /// Foto recién tomada/elegida (aún no guardada en la carpeta de la app).
   String? _fotoNueva;
@@ -148,6 +152,9 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
         if (mounted && _clave.text.isEmpty) setState(() => _clave.text = c);
       }, onError: (_) {});
     }
+    ref.read(ultimaOrdenShalomStoreProvider).leer().then((u) {
+      if (mounted && u != null) setState(() => _ultimaOrden = u);
+    }, onError: (_) {});
   }
 
   @override
@@ -156,6 +163,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     _codigo.dispose();
     _clave.dispose();
     _claveFocus.dispose();
+    _ordenFocus.dispose();
     super.dispose();
   }
 
@@ -270,9 +278,28 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       _noCoincide = r.noCoincide;
     });
 
-    final algoLeido =
-        leido != null && (leido.orden.isNotEmpty || leido.codigo.isNotEmpty);
+    final algoLeido = leido != null &&
+        (leido.ordenParaCampo.isNotEmpty || leido.codigo.isNotEmpty);
+    // El 9.º dígito va pegado a la C de "CÓDIGO": a veces el OCR se lo come
+    // y quedan los 8 primeros en el campo.
+    final faltaUltimo = leido != null &&
+        leido.orden.isEmpty &&
+        leido.ordenParcial.isNotEmpty &&
+        _nroOrden.text == leido.ordenParcial;
     final falta = leido == null || leido.orden.isEmpty || leido.codigo.isEmpty;
+    if (faltaUltimo) {
+      _avisoLecturaIncompleta(
+        'Falta el último número de la orden (sale pegado a «CÓDIGO»). '
+        'Escríbelo${leido.codigo.isEmpty ? ' y también el código' : ''}.',
+        leido.texto,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _ordenFocus.requestFocus();
+        _nroOrden.selection = TextSelection.collapsed(offset: _nroOrden.text.length);
+      });
+      return;
+    }
     if (falta) {
       _avisoLecturaIncompleta(
         algoLeido
@@ -406,14 +433,34 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
         '${agencia.isEmpty ? '' : ' · $agencia'}';
   }
 
-  /// La orden no tiene 9 dígitos, o vino del OCR sin confirmarse (no
-  /// apareció igual dos veces en el comprobante).
+  /// La orden no tiene 9 dígitos, o vino del OCR sin confirmarse (las dos
+  /// pasadas no leyeron lo mismo y no apareció dos veces en el comprobante).
   bool get _ordenDudosa {
     final o = _nroOrden.text.trim();
     if (o.isEmpty || o == _elegida?.shalomOrden?.trim()) return false;
-    if (o.length != 9) return true;
+    if (o.length != 9 || _ordenFueraDeRango) return true;
     final l = _leido;
     return l != null && l.orden == o && !l.ordenConfirmada;
+  }
+
+  /// La orden no cuadra con la última guardada (cifra del medio mal leída).
+  bool get _ordenFueraDeRango {
+    final o = _nroOrden.text.trim();
+    if (o == _elegida?.shalomOrden?.trim()) return false;
+    return ordenFueraDeRango(
+      orden: o,
+      ultima: _ultimaOrden?.orden,
+      fechaUltima: _ultimaOrden?.fecha,
+      hoy: DateTime.now(),
+    );
+  }
+
+  /// Aviso ámbar del código (letra que Shalom no usa, o las dos pasadas del
+  /// OCR no coincidieron). null si se ve bien o es el ya guardado.
+  String? get _avisoCodigo {
+    final c = _codigo.text.trim();
+    if (c == _elegida?.shalomCodigo?.trim()) return null;
+    return avisoCodigoShalom(c, _leido);
   }
 
   /// El pedido elegido ya tiene otro Nro. de orden guardado (¿segundo envío
@@ -587,6 +634,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               ],
               TextFormField(
                 controller: _nroOrden,
+                focusNode: _ordenFocus,
                 onChanged: (_) => setState(() {}),
                 enabled: !ocupado,
                 keyboardType: TextInputType.number,
@@ -607,9 +655,14 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                           borderSide: BorderSide(color: AppColors.warning, width: 2),
                         )
                       : null,
-                  helperText: _ordenDudosa
-                      ? 'Revisa que coincida con el comprobante'
-                      : null,
+                  helperText: !_ordenDudosa
+                      ? null
+                      : _nroOrden.text.trim().length == 8
+                          ? 'Falta el último número: sale pegado a «CÓDIGO»'
+                          : _ordenFueraDeRango
+                              ? 'No cuadra con la última guardada '
+                                  '(${_ultimaOrden!.orden}): revisa cada número'
+                              : 'Revisa que coincida con el comprobante',
                   helperStyle: const TextStyle(color: AppColors.warning),
                 ),
                 // Un número ya guardado (de antes de exigir 9 dígitos) no
@@ -623,6 +676,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               const SizedBox(height: AppSpacing.md),
               TextFormField(
                 controller: _codigo,
+                onChanged: (_) => setState(() {}),
                 enabled: !ocupado,
                 textCapitalization: TextCapitalization.characters,
                 textInputAction: TextInputAction.next,
@@ -632,10 +686,21 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                   TextInputFormatter.withFunction((_, nuevo) =>
                       nuevo.copyWith(text: nuevo.text.toUpperCase())),
                 ],
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Código (4 letras o números)',
-                  prefixIcon: Icon(Icons.qr_code_rounded),
-                  helperText: 'Revisa letras parecidas: 0/O · 1/I · 5/S',
+                  prefixIcon: const Icon(Icons.qr_code_rounded),
+                  // Ámbar como la orden: letra que Shalom no usa o lectura
+                  // sin confirmar.
+                  filled: _avisoCodigo != null,
+                  fillColor: AppColors.warningSurface,
+                  enabledBorder: _avisoCodigo != null
+                      ? const UnderlineInputBorder(
+                          borderSide: BorderSide(color: AppColors.warning, width: 2),
+                        )
+                      : null,
+                  helperText: _avisoCodigo ?? 'Shalom solo usa 3 7 9 C D H J K M N P T W',
+                  helperStyle:
+                      _avisoCodigo != null ? const TextStyle(color: AppColors.warning) : null,
                 ),
                 validator: validarCodigoShalom,
               ),

@@ -143,15 +143,15 @@ void main() {
     });
 
     test('orden con O leída en vez de 0', () {
-      final c = parsearComprobanteShalom('NRO. ORDEN: 1OOOOOOO3 CÓDIGO: 4821');
+      final c = parsearComprobanteShalom('NRO. ORDEN: 1OOOOOOO3 CÓDIGO: 4K7P');
       expect(c.orden, '100000003');
-      expect(c.codigo, '4821');
+      expect(c.codigo, '4K7P');
       expect(c.ordenConfirmada, isFalse);
     });
 
     test('código con tilde perdida o en línea siguiente', () {
-      final c = parsearComprobanteShalom('NRO. ORDEN: 100000004\nCODIGO:\nZWXY');
-      expect(c.codigo, 'ZWXY');
+      final c = parsearComprobanteShalom('NRO. ORDEN: 100000004\nCODIGO:\nHWJK');
+      expect(c.codigo, 'HWJK');
     });
 
     test('texto que no es comprobante: todo vacío', () {
@@ -243,6 +243,84 @@ void main() {
       expect(c.texto, crudo.texto);
     });
 
+    test('dos pasadas iguales: orden y código confirmados', () {
+      final a = parsearComprobanteShalom('NRO. ORDEN: 107000005CÓDIGO: KP9P');
+      final c = combinarPasadas(a, a);
+      expect(c.orden, '107000005');
+      expect(c.ordenConfirmada, isTrue);
+      expect(c.codigoConfirmado, isTrue);
+    });
+
+    test('pasadas distintas: sin confirmar; el código sin corregir manda', () {
+      final foto = parsearComprobanteShalom('NRO. ORDEN: 107000006CÓDIGO: J999');
+      final amp = parsearComprobanteShalom('NRO. ORDEN: 107000003CÓDIGO: J199');
+      final c = combinarPasadas(foto, amp);
+      expect(c.orden, '107000003');
+      expect(c.ordenConfirmada, isFalse);
+      expect(c.codigo, 'J999'); // la ampliada tuvo que corregir 1 → T
+      expect(c.codigoConfirmado, isFalse);
+
+      // Si solo la ampliada venía limpia, gana ella.
+      final c2 = combinarPasadas(
+        parsearComprobanteShalom('ORDEN: 107000006CÓDIGO: IKK7'),
+        parsearComprobanteShalom('ORDEN: 107000006CÓDIGO: TKK7'),
+      );
+      expect(c2.codigo, 'TKK7');
+      expect(c2.ordenConfirmada, isTrue);
+    });
+
+    test('pasadas: una sin orden completa la otra; 8 dígitos si ninguna', () {
+      final c = combinarPasadas(
+        parsearComprobanteShalom('NRO. ORDEN: 10700000cÓDIGO: PNNN'),
+        parsearComprobanteShalom('NRO. ORDEN: 107000007CÓDIGO: PNNN'),
+      );
+      expect(c.orden, '107000007');
+      expect(c.ordenConfirmada, isFalse);
+      final p = combinarPasadas(
+        parsearComprobanteShalom('NRO. ORDEN: 10700000cÓDIGO: PNNN'),
+        parsearComprobanteShalom('NRO. ORDEN: 10700000 CÓDIGO: PNNN'),
+      );
+      expect(p.orden, isEmpty);
+      expect(p.ordenParcial, '10700000');
+    });
+
+    test('avisoCodigoShalom: letra que Shalom no usa o sin confirmar', () {
+      expect(avisoCodigoShalom('N7PO', null), contains('O'));
+      expect(avisoCodigoShalom('N7PC', null), isNull);
+      const leido = ComprobanteShalom(codigo: 'N7PC');
+      expect(avisoCodigoShalom('N7PC', leido), isNotNull);
+      const confirmado = ComprobanteShalom(codigo: 'N7PC', codigoConfirmado: true);
+      expect(avisoCodigoShalom('N7PC', confirmado), isNull);
+      expect(avisoCodigoShalom('', leido), isNull);
+    });
+
+    test('pasadas distintas aunque una repita la orden: sin confirmar', () {
+      final foto = parsearComprobanteShalom(
+          'NRO. ORDEN: 107000008CÓDIGO: JPWW\nCON ORDEN: 107000008 DICE');
+      final amp = parsearComprobanteShalom('NRO. ORDEN: 107000006CÓDIGO: JPWW');
+      expect(foto.ordenConfirmada, isTrue);
+      final c = combinarPasadas(foto, amp);
+      expect(c.orden, '107000008');
+      expect(c.ordenConfirmada, isFalse);
+    });
+
+    test('ordenFueraDeRango: cifra del medio mal leída', () {
+      final ayer = DateTime(2026, 12, 10);
+      final hoy = DateTime(2026, 12, 11);
+      bool fuera(String o, {DateTime? f}) => ordenFueraDeRango(
+          orden: o, ultima: '107457534', fechaUltima: f ?? ayer, hoy: hoy);
+      expect(fuera('107684526'), isFalse); // un día después: +227 000
+      expect(fuera('107457300'), isFalse); // misma tanda, un poco más baja
+      expect(fuera('108684526'), isTrue); // 7 → 8: +1 millón
+      expect(fuera('106684526'), isTrue); // 7 → 6: −1 millón
+      // Una semana sin guardar: el rango crece con los días.
+      expect(fuera('109000000', f: DateTime(2026, 12, 1)), isFalse);
+      // Sin referencia o largo raro: no opina.
+      expect(ordenFueraDeRango(orden: '108684526', ultima: null, fechaUltima: null, hoy: hoy),
+          isFalse);
+      expect(fuera('10768452'), isFalse);
+    });
+
     test('completarCon no pisa lo ya leído', () {
       const a = ComprobanteShalom(orden: '107395945', codigo: '');
       const b = ComprobanteShalom(
@@ -290,6 +368,43 @@ void main() {
           'Origen: AV. FICTICIA, SAN MARTÍN DE PORRES');
       expect(c.zonaDestino, contains('PUYANGO'));
       expect(c.zonaDestino, isNot(contains('FICTICIA')));
+    });
+
+    // Casos de los 113 vouchers reales de ago–dic 2026 (números cambiados).
+    test('código: lo que ML Kit confunde pasa al alfabeto de Shalom', () {
+      String codigo(String c) =>
+          parsearComprobanteShalom('NRO. ORDEN: 107000001CÓDIGO: $c').codigo;
+      expect(codigo('JCIM'), 'JCTM'); // I → T
+      expect(codigo('MK91'), 'MK9T'); // 1 → T
+      expect(codigo('799|'), '799T'); // | → T
+      expect(codigo('PZ33'), 'P733'); // Z → 7
+      expect(codigo('PMPY'), 'PMP9'); // Y → 9
+      expect(codigo('CT/T'), 'CT7T'); // / → 7
+      // La O es ambigua (fue C, D o 9): queda para que la usuaria la vea.
+      expect(codigo('N7PO'), 'N7PO');
+      expect(codigoEnAlfabeto('N7PO'), isFalse);
+      expect(codigoEnAlfabeto('N7PC'), isTrue);
+    });
+
+    test('orden con QRDEN y / en vez de 7', () {
+      expect(parsearComprobanteShalom('NRO. QRDEN: 107000002 CÓDIGO: HCWM').orden,
+          '107000002');
+      expect(parsearComprobanteShalom('NRO. ORDEN: 10/000003CóDIGO: 977P').orden,
+          '107000003');
+    });
+
+    test('sin ORDEN legible no toma el RUC ni el teléfono de la tienda', () {
+      final c = parsearComprobanteShalom(
+          'RUC z051252045:\nNRO. 0RBEM 10700000\nTelefono: 057333609');
+      expect(c.orden, isEmpty);
+    });
+
+    test('9.º dígito comido por la C de CÓDIGO: quedan los 8 primeros', () {
+      final c = parsearComprobanteShalom('NRO. ORDEN: 10700000cÓDIGO: PNNN');
+      expect(c.orden, isEmpty);
+      expect(c.ordenParcial, '10700000');
+      expect(c.ordenParaCampo, '10700000');
+      expect(c.codigo, 'PNNN');
     });
 
     test('las ventas reales se encuentran por nombre + agencia', () {

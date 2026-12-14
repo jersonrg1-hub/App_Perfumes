@@ -16,7 +16,10 @@ class ComprobanteShalom {
   const ComprobanteShalom({
     this.orden = '',
     this.ordenConfirmada = false,
+    this.ordenParcial = '',
     this.codigo = '',
+    this.codigoConfirmado = false,
+    this.codigoCorregido = false,
     this.destinatario = '',
     this.telefono = '',
     this.zonaDestino = '',
@@ -30,10 +33,14 @@ class ComprobanteShalom {
   /// foto). Lo ya leído no se toca.
   ComprobanteShalom completarCon(ComprobanteShalom otro) {
     final ordenDeOtro = orden.isEmpty && otro.orden.isNotEmpty;
+    final codigoDeOtro = codigo.isEmpty && otro.codigo.isNotEmpty;
     return ComprobanteShalom(
       orden: ordenDeOtro ? otro.orden : orden,
       ordenConfirmada: ordenDeOtro ? otro.ordenConfirmada : ordenConfirmada,
-      codigo: codigo.isNotEmpty ? codigo : otro.codigo,
+      ordenParcial: ordenParcial.isNotEmpty ? ordenParcial : otro.ordenParcial,
+      codigo: codigoDeOtro ? otro.codigo : codigo,
+      codigoConfirmado: codigoDeOtro ? otro.codigoConfirmado : codigoConfirmado,
+      codigoCorregido: codigoDeOtro ? otro.codigoCorregido : codigoCorregido,
       destinatario: destinatario.isNotEmpty ? destinatario : otro.destinatario,
       telefono: telefono.isNotEmpty ? telefono : otro.telefono,
       zonaDestino: zonaDestino.isNotEmpty ? zonaDestino : otro.zonaDestino,
@@ -44,9 +51,27 @@ class ComprobanteShalom {
   final String orden;
 
   /// true si el Nro. de orden apareció igual en dos lugares del comprobante
-  /// (arriba y en la declaración jurada): la lectura es confiable.
+  /// (arriba y en la declaración jurada) o en las dos pasadas del OCR
+  /// ([combinarPasadas]): la lectura es confiable.
   final bool ordenConfirmada;
+
+  /// Sin [orden]: los 8 primeros dígitos, si se leyeron. El 9.º va impreso
+  /// pegado a la C de "CÓDIGO" y el OCR a veces se lo come: falta uno solo.
+  final String ordenParcial;
+
+  /// Lo que va al campo Nro. de orden: la orden o, si no, sus 8 primeros
+  /// dígitos (la usuaria escribe el último).
+  String get ordenParaCampo => orden.isNotEmpty ? orden : ordenParcial;
+
+  /// Ya normalizado al alfabeto de Shalom ([normalizarCodigoShalom]).
   final String codigo;
+
+  /// Las dos pasadas del OCR leyeron el mismo código ([combinarPasadas]).
+  final bool codigoConfirmado;
+
+  /// [normalizarCodigoShalom] tuvo que cambiar algún carácter: lectura
+  /// menos limpia que una que ya venía en el alfabeto.
+  final bool codigoCorregido;
   final String destinatario;
   final String telefono;
 
@@ -56,7 +81,28 @@ class ComprobanteShalom {
 }
 
 // Caracteres que el OCR suele confundir con dígitos dentro de un número.
-const _aDigito = {'O': '0', 'Q': '0', 'D': '0', 'I': '1', 'L': '1', 'S': '5', 'B': '8'};
+// "/" es un 7 ("10/190414" en un voucher real).
+const _aDigito = {
+  'O': '0', 'Q': '0', 'D': '0', 'I': '1', 'L': '1', 'S': '5', 'B': '8', '/': '7',
+};
+
+/// Caracteres del código de Shalom: en 113 vouchers reales (ago–dic 2026)
+/// salieron solo estos 13, todos con frecuencia pareja. Shalom deja fuera
+/// los que se confunden entre sí (0/O, 1/I, 2/Z, 5/S, 8/B…).
+const alfabetoCodigoShalom = '379CDHJKMNPTW';
+
+// Lo que ML Kit lee en lugar de un carácter del alfabeto (visto en los
+// vouchers reales). La O/0 no está: fue C, D o 9 según el voucher.
+const _aCodigo = {'I': 'T', '1': 'T', '|': 'T', 'Z': '7', '2': '7', '/': '7', 'Y': '9'};
+
+/// Pasa al alfabeto de Shalom los caracteres que el OCR confunde.
+String normalizarCodigoShalom(String c) =>
+    c.toUpperCase().split('').map((x) => _aCodigo[x] ?? x).join();
+
+/// 4 caracteres, todos del alfabeto de Shalom.
+bool codigoEnAlfabeto(String c) =>
+    c.length == largoCodigoShalom &&
+    c.split('').every((x) => alfabetoCodigoShalom.contains(x));
 
 /// Los Nro. de orden de Shalom son de 9 dígitos (107xxxxxx en 2026).
 const _largoOrden = 9;
@@ -64,21 +110,24 @@ const _largoOrden = 9;
 // Los números y el código del voucher salen en letra clara y espaciada: el
 // OCR mete espacios sueltos ("1073959 45", "H CWM"). Se aceptan y se quitan.
 //
-// "ORDEN" tolera O→0, E→F/I/L y un espacio dentro ("ORDI N" en una
+// "ORDEN" tolera O→0/Q, E→F/I/L y un espacio dentro ("ORDI N" en una
 // declaración real). La captura sigue mientras haya dígitos o letras
 // confundibles: el número suele venir pegado a lo que sigue ("…945CÓDIGO",
 // "…20SCÓDIGO", "…185DICE") y se corta a 9 después.
 final _reOrden = RegExp(
-    r'[O0]R\s?D\s?[EÉFIL1]?\s?N\s*[:;.,]?\s*([0-9OQDILSB](?: ?[0-9OQDILSB]){7,})');
-// Sin etiqueta: 9 dígitos sueltos. Los que empiezan con 9 son celulares.
-final _reNueveDigitos = RegExp(r'(?<![0-9])([0-8]\d{8})(?![0-9])');
+    r'[O0Q]R\s?D\s?[EÉFIL1]?\s?N\s*[:;.,]?\s*([0-9OQDILSB/](?: ?[0-9OQDILSB/]){7,})');
+// Sin etiqueta: 9 dígitos sueltos que empiezan con 1, como las órdenes
+// (107xxxxxx en dic 2026). Así no se toma un pedazo del RUC de Shalom, un
+// celular (9…) ni un DNI.
+final _reNueveDigitos = RegExp(r'(?<![0-9])(1\d{8})(?![0-9])');
 // En el voucher impreso el último dígito de la orden toca la C de "CÓDIGO":
 // el OCR suele comérsela o leerla como G. Por eso la C es opcional.
 // El código son siempre 4 letras/números: con más pegados no es confiable.
+// "|" es una T mal leída ("799|").
 final _reCodigo = RegExp(r'[CG(]?\s?[OÓÒ0Q]\s?D\s?[IÍ1L]\s?G\s?[OÓ0Q]\s*[:;.,]?\s*'
-    r'([A-Z0-9/](?: ?[A-Z0-9/]){3})(?![A-Z0-9/])');
+    r'([A-Z0-9/|](?: ?[A-Z0-9/|]){3})(?![A-Z0-9/|])');
 // Fallback: el código es lo último de la línea de la orden ("…: CT7T").
-final _reFinDeLinea = RegExp(r'[:;.,]\s*([A-Z0-9/](?: ?[A-Z0-9/]){3})\s*$');
+final _reFinDeLinea = RegExp(r'[:;.,]\s*([A-Z0-9/|](?: ?[A-Z0-9/|]){3})\s*$');
 final _reNombre =
     RegExp(r'NOMBRE\s*[:;.]?\s*(.+?)\s*(?:DN[I1L]|$)', dotAll: true);
 final _reTelefono = RegExp(r'TEL[EÉ]F[O0]N[O0]\s*[:;.]?\s*([0-9OQDILSB](?: ?[0-9OQDILSB]){8})');
@@ -98,10 +147,14 @@ ComprobanteShalom parsearComprobanteShalom(String texto) {
   // A igual cantidad gana uno "limpio" (9 dígitos exactos, sin nada pegado):
   // la orden de arriba casi siempre viene pegada al CÓDIGO.
   final ordenes = <({String num, bool limpio})>[];
+  var parcial = '';
   for (final m in _reOrden.allMatches(t)) {
     final crudo = m.group(1)!;
     final num = _aDigitos(crudo);
-    if (num.length < _largoOrden) continue;
+    if (num.length < _largoOrden) {
+      if (parcial.isEmpty && RegExp(r'^\d{8}$').hasMatch(num)) parcial = num;
+      continue;
+    }
     final siguiente = m.end < t.length ? t[m.end] : ' ';
     ordenes.add((
       num: num.substring(0, _largoOrden),
@@ -129,10 +182,9 @@ ComprobanteShalom parsearComprobanteShalom(String texto) {
     }
   }
 
-  final codigo = (_reCodigo.firstMatch(t)?.group(1) ?? _codigoFinDeLinea(t))
-      .replaceAll(' ', '')
-      // El 7 impreso se lee a veces como "/"; el código nunca lleva "/".
-      .replaceAll('/', '7');
+  final codigoCrudo =
+      (_reCodigo.firstMatch(t)?.group(1) ?? _codigoFinDeLinea(t)).replaceAll(' ', '');
+  final codigo = normalizarCodigoShalom(codigoCrudo);
 
   // Nombre y teléfono: los del destinatario, no los del remitente.
   final iDest = _reDestinatario.firstMatch(t)?.start ?? -1;
@@ -146,11 +198,70 @@ ComprobanteShalom parsearComprobanteShalom(String texto) {
   return ComprobanteShalom(
     orden: orden,
     ordenConfirmada: veces >= 2,
+    ordenParcial: orden.isEmpty ? parcial : '',
     codigo: codigo,
+    codigoCorregido: codigo != codigoCrudo,
     destinatario: destinatario,
     telefono: telefono,
     zonaDestino: _zonaDestino(t),
     texto: texto,
+  );
+}
+
+/// Junta la lectura de la foto con la de su copia ampliada (dos pasadas del
+/// OCR sobre el mismo voucher). Por campo gana la lectura válida; si las
+/// dos lo son y coinciden, el campo queda confirmado; si difieren, queda sin
+/// confirmar y manda la ampliada (acertó más en 113 vouchers reales), salvo
+/// en el código si solo la de la foto venía ya en el alfabeto, sin
+/// corregir. Lo demás (destinatario, agencia…) se completa con la de la foto.
+ComprobanteShalom combinarPasadas(ComprobanteShalom foto, ComprobanteShalom ampliada) {
+  bool ordenOk(String o) => validarOrdenShalom(o) == null;
+
+  var orden = '';
+  var ordenConfirmada = false;
+  if (ordenOk(foto.orden) && ordenOk(ampliada.orden)) {
+    final iguales = foto.orden == ampliada.orden;
+    // La de la declaración jurada (confirmada en su pasada) manda, pero si
+    // la otra pasada leyó otra cosa queda sin confirmar: en los vouchers
+    // reales una pasada repitió el mismo dígito mal leído.
+    final deFoto = !iguales && foto.ordenConfirmada && !ampliada.ordenConfirmada;
+    orden = deFoto ? foto.orden : ampliada.orden;
+    ordenConfirmada = iguales;
+  } else if (ordenOk(ampliada.orden)) {
+    orden = ampliada.orden;
+    ordenConfirmada = ampliada.ordenConfirmada;
+  } else if (ordenOk(foto.orden)) {
+    orden = foto.orden;
+    ordenConfirmada = foto.ordenConfirmada;
+  }
+
+  var codigo = '';
+  var codigoConfirmado = false;
+  final fotoOk = codigoEnAlfabeto(foto.codigo);
+  final ampOk = codigoEnAlfabeto(ampliada.codigo);
+  if (fotoOk && ampOk) {
+    final deFoto = !foto.codigoCorregido && ampliada.codigoCorregido;
+    codigo = deFoto ? foto.codigo : ampliada.codigo;
+    codigoConfirmado = foto.codigo == ampliada.codigo;
+  } else if (ampOk || fotoOk) {
+    codigo = ampOk ? ampliada.codigo : foto.codigo;
+  } else {
+    // Ninguno en el alfabeto: lo que haya, para que la usuaria lo corrija.
+    codigo = foto.codigo.isNotEmpty ? foto.codigo : ampliada.codigo;
+  }
+
+  return ComprobanteShalom(
+    orden: orden,
+    ordenConfirmada: ordenConfirmada,
+    ordenParcial: orden.isNotEmpty
+        ? ''
+        : (foto.ordenParcial.isNotEmpty ? foto.ordenParcial : ampliada.ordenParcial),
+    codigo: codigo,
+    codigoConfirmado: codigoConfirmado,
+    destinatario: foto.destinatario.isNotEmpty ? foto.destinatario : ampliada.destinatario,
+    telefono: foto.telefono.isNotEmpty ? foto.telefono : ampliada.telefono,
+    zonaDestino: foto.zonaDestino.isNotEmpty ? foto.zonaDestino : ampliada.zonaDestino,
+    texto: foto.texto,
   );
 }
 
@@ -396,8 +507,8 @@ LecturaAplicada aplicarLectura({
 }) {
   final orden = campoTrasNuevaFoto(
     actual: ordenActual,
-    leido: leido?.orden ?? '',
-    deFotoAnterior: leidoAnterior?.orden ?? '',
+    leido: leido?.ordenParaCampo ?? '',
+    deFotoAnterior: leidoAnterior?.ordenParaCampo ?? '',
   );
   final codigo = campoTrasNuevaFoto(
     actual: codigoActual,
@@ -456,10 +567,49 @@ String agenciaDeZona(String zona) {
   return '';
 }
 
+/// true si [orden] no cuadra con la última guardada ([ultima], el día
+/// [fechaUltima]): las órdenes de Shalom suben con el tiempo (16 000 a
+/// 270 000 por día en ago–dic 2026; dentro de una tanda pueden bajar unos
+/// cientos). Atrapa una cifra del medio mal leída (5↔6, 6↔8), que cambia la
+/// orden en un millón o más; el último dígito no. Sin referencia: false.
+bool ordenFueraDeRango({
+  required String orden,
+  required String? ultima,
+  required DateTime? fechaUltima,
+  required DateTime hoy,
+}) {
+  final o = int.tryParse(orden.trim());
+  final u = int.tryParse(ultima?.trim() ?? '');
+  if (o == null || u == null || fechaUltima == null || orden.trim().length != _largoOrden) {
+    return false;
+  }
+  final d = DateTime.utc(hoy.year, hoy.month, hoy.day)
+      .difference(DateTime.utc(fechaUltima.year, fechaUltima.month, fechaUltima.day))
+      .inDays;
+  final dias = d < 0 ? 0 : d;
+  return o < u - 50000 || o > u + 250000 * dias + 300000;
+}
+
 // ── Código ────────────────────────────────────────────────────────────────────
 
 /// El código del comprobante son siempre 4 letras y/o números.
 const largoCodigoShalom = 4;
+
+/// Aviso ámbar para el campo código, o null si se ve bien. [leido]: la
+/// lectura de la foto; si el código del campo es el leído y las dos pasadas
+/// no coincidieron, se pide revisarlo.
+String? avisoCodigoShalom(String codigo, ComprobanteShalom? leido) {
+  final c = codigo.trim().toUpperCase();
+  if (c.isEmpty) return null;
+  final fuera = c.split('').where((x) => !alfabetoCodigoShalom.contains(x)).toSet();
+  if (fuera.isNotEmpty) {
+    return 'Shalom no usa ${fuera.join(', ')}: revísalo en el comprobante';
+  }
+  if (leido != null && leido.codigo == c && !leido.codigoConfirmado) {
+    return 'Revisa que coincida con el comprobante';
+  }
+  return null;
+}
 
 /// Validador del campo código: null si es válido.
 String? validarCodigoShalom(String? v) {

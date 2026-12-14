@@ -21,6 +21,7 @@ from backend.core.config import (
     WORKSHEET_CATALOGO, WORKSHEET_VENTAS, WORKSHEET_COTIZACIONES,
     WORKSHEET_PRECIOS_COMPLETOS,
     hoy_peru, ML_BASE_DISPENSACION, es_decant, COLUMNAS_VENTAS, COL_ESTADO_COT,
+    COL_SHALOM_ORDEN_NUM, COL_SHALOM_CODIGO_NUM, COL_SHALOM_CLAVE_NUM,
 )
 from backend.services.cotizacion_service import construir_items_txt
 logger = logging.getLogger(__name__)
@@ -190,11 +191,18 @@ class SheetsRepository:
 
     # ── Lecturas ──────────────────────────────────────────────────────────────
 
-    def _leer_registros(self, worksheet: str, contexto: str) -> list[dict]:
-        """get_all_records con valores crudos (números/seriales, no texto formateado)."""
+    def _leer_registros(
+        self, worksheet: str, contexto: str, texto_cols: tuple[int, ...] = (),
+    ) -> list[dict]:
+        """get_all_records con valores crudos (números/seriales, no texto formateado).
+
+        gspread convierte a número todo texto que lo parezca ("0482" → 482):
+        las columnas de `texto_cols` (1-indexed) se dejan tal cual.
+        """
         return self._ejecutar_con_reintento(
             lambda: self._get_worksheet(worksheet).get_all_records(
-                value_render_option="UNFORMATTED_VALUE"
+                value_render_option="UNFORMATTED_VALUE",
+                numericise_ignore=list(texto_cols),
             ),
             contexto,
         )
@@ -230,7 +238,12 @@ class SheetsRepository:
 
     def fetch_sales(self) -> pd.DataFrame:
         """Carga ventas, parsea fechas y filtra anuladas."""
-        datos = self._leer_registros(WORKSHEET_VENTAS, "fetch_sales")
+        # Clave/código/orden Shalom son texto: una clave "0482" no debe
+        # volverse 482 al leer (se escriben con apóstrofo, ver ventas.py).
+        datos = self._leer_registros(
+            WORKSHEET_VENTAS, "fetch_sales",
+            texto_cols=(COL_SHALOM_ORDEN_NUM, COL_SHALOM_CODIGO_NUM, COL_SHALOM_CLAVE_NUM),
+        )
         if not datos:
             return pd.DataFrame()
 

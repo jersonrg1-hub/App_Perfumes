@@ -45,6 +45,7 @@ from backend.api.models import (
     EstadoVentaUpdate,
     AgradecimientoUpdate,
     EdicionVentaUpdate,
+    ShalomEnvioUpdate,
     ClientePrevioResponse,
     Paginated,
 )
@@ -52,7 +53,8 @@ from backend.repositories.sheets_repository import SheetsRepository, StockUpdate
 from backend.services.costos_service import MERMA_PCT
 from backend.core.config import (
     COL_AGRADECIDO_NUM, COL_COMPRADOR_NUM, COL_DIRECCION_NUM, COL_ESTADO_NUM,
-    COL_ESTADO_COT, es_decant,
+    COL_ESTADO_COT, COL_SHALOM_CLAVE_NUM, COL_SHALOM_CODIGO_NUM, COL_SHALOM_ORDEN_NUM,
+    es_decant,
 )
 
 router = APIRouter(dependencies=[Depends(verify_api_key)])
@@ -519,4 +521,46 @@ def editar_datos_venta(
         "id_venta": id_venta,
         "comprador": body.comprador,
         "direccion": body.direccion,
+    }
+
+
+@router.put(
+    "/{id_venta}/shalom",
+    summary="Guardar Nro. de orden, código y clave del envío Shalom",
+)
+def guardar_envio_shalom(
+    id_venta: str,
+    body: ShalomEnvioUpdate,
+    repo: SheetsRepository = Depends(get_repo),
+):
+    """
+    Escribe Shalom_Orden / Shalom_Codigo / Shalom_Clave en todas las filas de
+    la orden, en 1 escritura batch. Se guardan como texto (apóstrofo en
+    USER_ENTERED) para que una clave como "0482" no pierda el cero. No toca
+    Estado ni stock: solo parchea el caché de ventas, sin invalidar stats.
+    Verifica antes que filas_sheet sigan siendo de id_venta (409 si no).
+    """
+    _filas_de_la_venta(repo, id_venta, body.filas_sheet)
+    cambios_sheet = {
+        COL_SHALOM_ORDEN_NUM: f"'{body.orden}",
+        COL_SHALOM_CODIGO_NUM: f"'{body.codigo}",
+        COL_SHALOM_CLAVE_NUM: f"'{body.clave}",
+    }
+    try:
+        repo.update_sales_multi_batch([
+            (fila, dict(cambios_sheet)) for fila in body.filas_sheet
+        ])
+    except Exception as e:
+        raise error_interno("No se pudieron guardar los datos del envío Shalom.", e)
+
+    parchear_cache_ventas(body.filas_sheet, {
+        "Shalom_Orden": body.orden,
+        "Shalom_Codigo": body.codigo,
+        "Shalom_Clave": body.clave,
+    })
+    return {
+        "id_venta": id_venta,
+        "orden": body.orden,
+        "codigo": body.codigo,
+        "clave": body.clave,
     }

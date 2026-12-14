@@ -59,6 +59,7 @@ COLUMNAS_VENTAS: list[str] = [
     "ID_Perfume", "Ml_Vendido", "Precio_Cobrado",
     "Metodo_Pago", "Tipo_Envio", "Direccion", "Distrito", "Estado",
     "alias", "Agradecido",
+    "Shalom_Orden", "Shalom_Codigo", "Shalom_Clave",
 ]
 
 # Posición 1-indexed de la columna "Estado" en COLUMNAS_VENTAS (para batch_update)
@@ -71,6 +72,12 @@ COL_AGRADECIDO_NUM: int = COLUMNAS_VENTAS.index("Agradecido") + 1
 # Columnas editables de una venta ya registrada (PUT /ventas/{id}/datos).
 COL_COMPRADOR_NUM: int = COLUMNAS_VENTAS.index("Comprador") + 1
 COL_DIRECCION_NUM: int = COLUMNAS_VENTAS.index("Direccion") + 1
+
+# Datos del envío Shalom (cols O-Q, PUT /ventas/{id}/shalom): Nro. de orden y
+# código salen del comprobante; la clave la pone la usuaria. Siempre texto.
+COL_SHALOM_ORDEN_NUM: int = COLUMNAS_VENTAS.index("Shalom_Orden") + 1
+COL_SHALOM_CODIGO_NUM: int = COLUMNAS_VENTAS.index("Shalom_Codigo") + 1
+COL_SHALOM_CLAVE_NUM: int = COLUMNAS_VENTAS.index("Shalom_Clave") + 1
 
 COLUMNAS_COTIZACIONES: list[str] = [
     "ID_Cotizacion", "Fecha", "Celular", "Items", "Total", "Estado", "alias",

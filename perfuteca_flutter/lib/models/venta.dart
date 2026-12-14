@@ -37,6 +37,10 @@ class VentaResponse with _$VentaResponse {
     @JsonKey(                        fromJson: _toStrNullable)                 String? estado,
     @JsonKey(                        fromJson: _toStrNullable)                 String? alias,
     @JsonKey(                        fromJson: _toStrNullable)                 String? agradecido,
+    // Envío Shalom: orden y código salen del comprobante, la clave la pone la usuaria.
+    @JsonKey(name: 'shalom_orden',   fromJson: _toStrNullable)                String? shalomOrden,
+    @JsonKey(name: 'shalom_codigo',  fromJson: _toStrNullable)                String? shalomCodigo,
+    @JsonKey(name: 'shalom_clave',   fromJson: _toStrNullable)                String? shalomClave,
     // Solo viene en GET /ventas/por-agradecer: compras distintas del cliente.
     @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)               int?    comprasCliente,
   }) = _VentaResponse;

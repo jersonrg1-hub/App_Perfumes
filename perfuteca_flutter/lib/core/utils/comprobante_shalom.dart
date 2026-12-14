@@ -1,0 +1,229 @@
+// Lectura del comprobante de Shalom (texto que devuelve el OCR) y búsqueda de
+// la venta pendiente a la que corresponde. Funciones puras, sin I/O: el OCR
+// vive en shalom_provider.dart.
+//
+// El comprobante trae Nro. de orden y código impresos; la clave NO (es secreta
+// y la escribe la usuaria). La venta se busca por nombre del destinatario y
+// por la agencia de destino, que la usuaria guarda como dirección de la venta:
+// el teléfono que la clienta dio a Shalom muchas veces no es su WhatsApp.
+
+import 'package:perfuteca/models/orden_agrupada.dart';
+
+/// Datos leídos de un comprobante. Campos vacíos si no se encontraron.
+class ComprobanteShalom {
+  const ComprobanteShalom({
+    this.orden = '',
+    this.ordenConfirmada = false,
+    this.codigo = '',
+    this.destinatario = '',
+    this.telefono = '',
+    this.zonaDestino = '',
+  });
+
+  final String orden;
+
+  /// true si el Nro. de orden apareció igual en dos lugares del comprobante
+  /// (arriba y en la declaración jurada): la lectura es confiable.
+  final bool ordenConfirmada;
+  final String codigo;
+  final String destinatario;
+  final String telefono;
+
+  /// Texto de la agencia y la dirección de destino (sin el origen ni el
+  /// remitente), en mayúsculas. Solo sirve para comparar con la venta.
+  final String zonaDestino;
+}
+
+// Caracteres que el OCR suele confundir con dígitos dentro de un número.
+const _aDigito = {'O': '0', 'Q': '0', 'D': '0', 'I': '1', 'L': '1', 'S': '5', 'B': '8'};
+
+final _reOrden = RegExp(r'ORDEN\s*[:;.]?\s*([0-9OQDILSB]{8,10})(?![0-9])');
+final _reCodigo = RegExp(r'C[OÓ0]D[IÍ1]GO\s*[:;.]?\s*([A-Z0-9]{3,6})\b');
+final _reNombre = RegExp(r'NOMBRE\s*[:;.]?\s*(.+?)\s*(?:DNI|$)', dotAll: true);
+final _reTelefono = RegExp(r'TEL[EÉ]FONO\s*[:;.]?\s*(\d{9})');
+
+ComprobanteShalom parsearComprobanteShalom(String texto) {
+  final t = texto.toUpperCase();
+
+  // Nro. de orden: el que más se repite (arriba + declaración jurada).
+  final ordenes = _reOrden
+      .allMatches(t)
+      .map((m) => m.group(1)!.split('').map((c) => _aDigito[c] ?? c).join())
+      .where((o) => RegExp(r'^\d+$').hasMatch(o))
+      .toList();
+  var orden = '';
+  var veces = 0;
+  for (final o in ordenes) {
+    final n = ordenes.where((x) => x == o).length;
+    if (n > veces) {
+      orden = o;
+      veces = n;
+    }
+  }
+
+  final codigo = _reCodigo.firstMatch(t)?.group(1) ?? '';
+
+  // Nombre y teléfono: los del destinatario, no los del remitente.
+  final iDest = t.indexOf('DESTINATARIO');
+  final bloqueDest = iDest >= 0 ? t.substring(iDest) : '';
+  var destinatario = _unirEspacios(_reNombre.firstMatch(bloqueDest)?.group(1) ?? '');
+  // Sin "DNI" después (OCR incompleto) la captura llegaría al final del texto.
+  if (destinatario.length > 60) destinatario = destinatario.substring(0, 60);
+  final telefono = _reTelefono.firstMatch(bloqueDest)?.group(1) ?? '';
+
+  return ComprobanteShalom(
+    orden: orden,
+    ordenConfirmada: veces >= 2,
+    codigo: codigo,
+    destinatario: destinatario,
+    telefono: telefono,
+    zonaDestino: _zonaDestino(t),
+  );
+}
+
+/// Cabecera (agencia en letras grandes) + bloque "Destino:". Deja fuera el
+/// "Origen:" y los datos del remitente, que son siempre los de la tienda.
+String _zonaDestino(String t) {
+  final partes = <String>[];
+  final iTicket = t.indexOf('TICKET SHALOM');
+  if (iTicket >= 0) {
+    final fin = t.indexOf('ORDEN', iTicket);
+    partes.add(t.substring(iTicket + 13, fin >= 0 ? fin : t.length));
+  }
+  final iDestino = t.indexOf('DESTINO');
+  if (iDestino >= 0) {
+    var fin = t.indexOf('REMITENTE', iDestino);
+    if (fin < 0) fin = t.indexOf('DESTINATARIO', iDestino);
+    if (fin < 0) fin = (iDestino + 300).clamp(0, t.length);
+    partes.add(t.substring(iDestino, fin));
+  }
+  return partes.join('\n');
+}
+
+// ── Búsqueda de la venta ──────────────────────────────────────────────────────
+
+class CandidataShalom {
+  const CandidataShalom(this.orden, this.puntaje);
+  final OrdenAgrupada orden;
+
+  /// 0..1 por nombre + agencia, +0.3 si además coincide el teléfono.
+  final double puntaje;
+
+  /// Coincidencia suficiente para elegirla sola (la usuaria igual confirma).
+  bool get esProbable => puntaje >= 0.6;
+}
+
+/// Todas las [pendientes], de la más a la menos parecida al comprobante.
+List<CandidataShalom> candidatasShalom(
+  ComprobanteShalom c,
+  List<OrdenAgrupada> pendientes,
+) {
+  final palabrasZona = _palabras(c.zonaDestino);
+  final palabrasNombre = _palabras(c.destinatario);
+  final lista = [
+    for (final o in pendientes)
+      CandidataShalom(
+        o,
+        0.5 * _proporcion(_significativas(o.direccion), palabrasZona) +
+            0.5 * _proporcion(_significativas(o.comprador), palabrasNombre) +
+            (_mismoTelefono(c.telefono, o.celular) ? 0.3 : 0),
+      ),
+  ];
+  // sort no es estable: a igual puntaje se respeta el orden de entrada.
+  final indice = {for (var i = 0; i < pendientes.length; i++) pendientes[i]: i};
+  lista.sort((a, b) {
+    final d = b.puntaje.compareTo(a.puntaje);
+    return d != 0 ? d : indice[a.orden]!.compareTo(indice[b.orden]!);
+  });
+  return lista;
+}
+
+// Palabras que no distinguen una dirección o un nombre de otro.
+const _vacias = {
+  'DE', 'DEL', 'LA', 'LAS', 'LOS', 'EL', 'Y', 'AV', 'AVENIDA', 'JR', 'JIRON',
+  'URB', 'CALLE', 'PSJE', 'PASAJE', 'MZ', 'LT', 'TERRESTRE', 'AEREO', 'AGENCIA',
+};
+
+Set<String> _palabras(String? s) =>
+    _normalizar(s ?? '').split(' ').where((p) => p.isNotEmpty).toSet();
+
+Set<String> _significativas(String? s) =>
+    _palabras(s).where((p) => !_vacias.contains(p) && (p.length >= 3 || _esNumero(p))).toSet();
+
+bool _esNumero(String p) => RegExp(r'^\d+$').hasMatch(p);
+
+/// Fracción de [buscadas] presentes en [en]. Palabras largas toleran un
+/// carácter mal leído por el OCR.
+double _proporcion(Set<String> buscadas, Set<String> en) {
+  if (buscadas.isEmpty || en.isEmpty) return 0;
+  final halladas = buscadas.where((b) =>
+      en.contains(b) || (b.length >= 5 && en.any((e) => _distanciaMax1(b, e))));
+  return halladas.length / buscadas.length;
+}
+
+bool _mismoTelefono(String a, String? b) {
+  String ult9(String s) {
+    final d = s.replaceAll(RegExp(r'\D'), '');
+    return d.length >= 9 ? d.substring(d.length - 9) : '';
+  }
+  final x = ult9(a);
+  return x.isNotEmpty && x == ult9(b ?? '');
+}
+
+/// true si a y b difieren en a lo sumo una sustitución, inserción o borrado.
+bool _distanciaMax1(String a, String b) {
+  if ((a.length - b.length).abs() > 1) return false;
+  var i = 0, j = 0, difs = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] == b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++difs > 1) return false;
+    if (a.length > b.length) {
+      i++;
+    } else if (b.length > a.length) {
+      j++;
+    } else {
+      i++;
+      j++;
+    }
+  }
+  return difs + (a.length - i) + (b.length - j) <= 1;
+}
+
+const _sinTilde = {
+  'Á': 'A', 'É': 'E', 'Í': 'I', 'Ó': 'O', 'Ú': 'U', 'Ü': 'U', 'Ñ': 'N',
+};
+
+/// Mayúsculas, sin tildes, solo letras/dígitos separados por un espacio.
+String _normalizar(String s) {
+  final sinTildes =
+      s.toUpperCase().split('').map((c) => _sinTilde[c] ?? c).join();
+  return _unirEspacios(sinTildes.replaceAll(RegExp(r'[^A-Z0-9]+'), ' '));
+}
+
+String _unirEspacios(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+// ── Mensaje para la clienta ───────────────────────────────────────────────────
+
+/// Texto que acompaña la foto del comprobante por WhatsApp. La agencia es la
+/// dirección guardada en la venta.
+String mensajeShalom({
+  required OrdenAgrupada orden,
+  required String nroOrden,
+  required String codigo,
+  required String clave,
+}) {
+  final nombre = (orden.comprador ?? '').trim().split(RegExp(r'\s+')).first;
+  final agencia = orden.direccion?.trim() ?? '';
+  return [
+    'Hola${nombre.isEmpty ? '' : ' $nombre'} 👋 Tu pedido ya salió por Shalom 📦',
+    if (agencia.isNotEmpty) '📍 Agencia: $agencia',
+    '🔢 Nro. de orden: $nroOrden',
+    '🔤 Código: $codigo',
+    '🔑 Clave: $clave',
+    '¡Gracias por tu compra! 💜',
+  ].join('\n');
+}

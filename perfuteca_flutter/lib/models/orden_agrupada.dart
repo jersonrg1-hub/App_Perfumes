@@ -41,6 +41,14 @@ class OrdenAgrupada {
   String? get fecha => items.first.fecha;
   String? get estado => items.first.estado;
   String? get alias => items.first.alias;
+  String? get shalomOrden => items.first.shalomOrden;
+  String? get shalomCodigo => items.first.shalomCodigo;
+  String? get shalomClave => items.first.shalomClave;
+
+  /// true si ya se guardaron Nro. de orden y código del comprobante Shalom.
+  bool get tieneDatosShalom =>
+      (shalomOrden?.trim().isNotEmpty ?? false) &&
+      (shalomCodigo?.trim().isNotEmpty ?? false);
 
   /// true si el cliente tiene más de una compra (dato de /por-agradecer).
   bool get esClienteRecurrente => (items.first.comprasCliente ?? 1) > 1;

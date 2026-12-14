@@ -18,6 +18,7 @@ import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // ── OCR ───────────────────────────────────────────────────────────────────────
 
@@ -183,6 +184,38 @@ final fotoComprobanteProvider =
   return ref.read(comprobantesShalomStoreProvider).ruta(idCompra);
 });
 
+// ── Clave del día ─────────────────────────────────────────────────────────────
+
+/// Última clave usada y su día, en el celular, para sugerir la de hoy
+/// ([claveSugerida]).
+class ClaveShalomStore {
+  static const _kClave = 'shalom_ultima_clave';
+  static const _kFecha = 'shalom_ultima_clave_fecha';
+
+  Future<String> sugerida({DateTime? hoy}) async {
+    final p = await SharedPreferences.getInstance();
+    final f = p.getString(_kFecha);
+    return claveSugerida(
+      hoy: hoy ?? DateTime.now(),
+      ultimaClave: p.getString(_kClave),
+      ultimaFecha: f == null ? null : DateTime.tryParse(f),
+    );
+  }
+
+  Future<void> recordar(String clave, {DateTime? hoy}) async {
+    final d = hoy ?? DateTime.now();
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kClave, clave);
+    await p.setString(
+        _kFecha,
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}');
+  }
+}
+
+final claveShalomStoreProvider =
+    Provider<ClaveShalomStore>((ref) => ClaveShalomStore());
+
 // ── Guardar y enviar ──────────────────────────────────────────────────────────
 
 class EnvioShalomNotifier extends Notifier<void> {
@@ -198,6 +231,7 @@ class EnvioShalomNotifier extends Notifier<void> {
     required String codigo,
     required String clave,
     String? fotoNueva,
+    bool permitirRepetida = false,
   }) async {
     final sinCambios = orden.shalomOrden == nroOrden &&
         orden.shalomCodigo == codigo &&
@@ -209,9 +243,15 @@ class EnvioShalomNotifier extends Notifier<void> {
             orden: nroOrden,
             codigo: codigo,
             clave: clave,
+            permitirRepetida: permitirRepetida,
           );
       ref.invalidate(pendientesProvider);
       ref.invalidate(historialProvider);
+    }
+    try {
+      await ref.read(claveShalomStoreProvider).recordar(clave);
+    } catch (_) {
+      // Solo sirve para sugerir: nunca debe impedir guardar.
     }
 
     final store = ref.read(comprobantesShalomStoreProvider);

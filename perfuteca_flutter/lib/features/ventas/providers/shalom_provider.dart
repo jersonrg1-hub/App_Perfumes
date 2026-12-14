@@ -279,6 +279,34 @@ class OrdenesShalomGuardadasStore {
 final ordenesShalomGuardadasStoreProvider = Provider<OrdenesShalomGuardadasStore>(
     (ref) => OrdenesShalomGuardadasStore());
 
+/// Filas de ventas recientes que se revisan: Seguimiento de Shalom Pro solo
+/// muestra envíos aún sin recoger (días o pocas semanas).
+const _ventasRecientesShalom = 300;
+
+/// Órdenes Shalom ya guardadas en alguna venta: las que recuerda este
+/// celular más las de las ventas recientes, entregadas incluidas (siguen en
+/// Seguimiento hasta que la clienta recoge). Si la API falla, solo las del
+/// celular: a lo más vuelve a proponer alguna, sin marcar.
+/// Usar con `ref.refresh(...future)` para leerlas frescas cada vez.
+final ordenesShalomYaGuardadasProvider = FutureProvider<Set<String>>((ref) async {
+  final delCelular = await ref
+      .read(ordenesShalomGuardadasStoreProvider)
+      .leer()
+      .catchError((_) => <String>{});
+  try {
+    final page = await ref
+        .read(ventasRepositoryProvider)
+        .getVentas(limit: _ventasRecientesShalom, bypassCache: true);
+    return {
+      ...delCelular,
+      for (final v in page.items)
+        if ((v.shalomOrden ?? '').trim().isNotEmpty) v.shalomOrden!.trim(),
+    };
+  } catch (_) {
+    return delCelular;
+  }
+});
+
 // ── Guardar y enviar ──────────────────────────────────────────────────────────
 
 class EnvioShalomNotifier extends Notifier<void> {

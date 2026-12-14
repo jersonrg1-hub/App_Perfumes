@@ -55,8 +55,7 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       envios = const [];
     }
     final guardadas = await ref
-        .read(ordenesShalomGuardadasStoreProvider)
-        .leer()
+        .refresh(ordenesShalomYaGuardadasProvider.future)
         .catchError((_) => <String>{});
     if (!mounted) return;
     setState(() => _leyendo = false);

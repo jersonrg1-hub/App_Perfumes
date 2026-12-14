@@ -7,6 +7,8 @@
 // por la agencia de destino, que la usuaria guarda como dirección de la venta:
 // el teléfono que la clienta dio a Shalom muchas veces no es su WhatsApp.
 
+import 'dart:math';
+
 import 'package:perfuteca/models/orden_agrupada.dart';
 
 /// Datos leídos de un comprobante. Campos vacíos si no se encontraron.
@@ -18,7 +20,26 @@ class ComprobanteShalom {
     this.destinatario = '',
     this.telefono = '',
     this.zonaDestino = '',
+    this.texto = '',
   });
+
+  /// Texto tal cual lo devolvió el OCR: para revisar por qué no se leyó algo.
+  final String texto;
+
+  /// Llena los campos vacíos con los de [otro] (otra lectura de la misma
+  /// foto). Lo ya leído no se toca.
+  ComprobanteShalom completarCon(ComprobanteShalom otro) {
+    final ordenDeOtro = orden.isEmpty && otro.orden.isNotEmpty;
+    return ComprobanteShalom(
+      orden: ordenDeOtro ? otro.orden : orden,
+      ordenConfirmada: ordenDeOtro ? otro.ordenConfirmada : ordenConfirmada,
+      codigo: codigo.isNotEmpty ? codigo : otro.codigo,
+      destinatario: destinatario.isNotEmpty ? destinatario : otro.destinatario,
+      telefono: telefono.isNotEmpty ? telefono : otro.telefono,
+      zonaDestino: zonaDestino.isNotEmpty ? zonaDestino : otro.zonaDestino,
+      texto: texto,
+    );
+  }
 
   final String orden;
 
@@ -37,44 +58,90 @@ class ComprobanteShalom {
 // Caracteres que el OCR suele confundir con dígitos dentro de un número.
 const _aDigito = {'O': '0', 'Q': '0', 'D': '0', 'I': '1', 'L': '1', 'S': '5', 'B': '8'};
 
-final _reOrden = RegExp(r'ORDEN\s*[:;.]?\s*([0-9OQDILSB]{8,10})(?![0-9])');
+/// Los Nro. de orden de Shalom son de 9 dígitos (107xxxxxx en 2026).
+const _largoOrden = 9;
+
+// Los números y el código del voucher salen en letra clara y espaciada: el
+// OCR mete espacios sueltos ("1073959 45", "H CWM"). Se aceptan y se quitan.
+//
+// "ORDEN" tolera O→0, E→F/I/L y un espacio dentro ("ORDI N" en una
+// declaración real). La captura sigue mientras haya dígitos o letras
+// confundibles: el número suele venir pegado a lo que sigue ("…945CÓDIGO",
+// "…20SCÓDIGO", "…185DICE") y se corta a 9 después.
+final _reOrden = RegExp(
+    r'[O0]R\s?D\s?[EÉFIL1]?\s?N\s*[:;.,]?\s*([0-9OQDILSB](?: ?[0-9OQDILSB]){7,})');
+// Sin etiqueta: 9 dígitos sueltos. Los que empiezan con 9 son celulares.
+final _reNueveDigitos = RegExp(r'(?<![0-9])([0-8]\d{8})(?![0-9])');
+// En el voucher impreso el último dígito de la orden toca la C de "CÓDIGO":
+// el OCR suele comérsela o leerla como G. Por eso la C es opcional.
 // El código son siempre 4 letras/números: con más pegados no es confiable.
-final _reCodigo = RegExp(r'C[OÓ0]D[IÍ1]GO\s*[:;.]?\s*([A-Z0-9]{4})(?![A-Z0-9])');
-final _reNombre = RegExp(r'NOMBRE\s*[:;.]?\s*(.+?)\s*(?:DNI|$)', dotAll: true);
-final _reTelefono = RegExp(r'TEL[EÉ]FONO\s*[:;.]?\s*(\d{9})');
+final _reCodigo = RegExp(r'[CG(]?\s?[OÓÒ0Q]\s?D\s?[IÍ1L]\s?G\s?[OÓ0Q]\s*[:;.,]?\s*'
+    r'([A-Z0-9/](?: ?[A-Z0-9/]){3})(?![A-Z0-9/])');
+// Fallback: el código es lo último de la línea de la orden ("…: CT7T").
+final _reFinDeLinea = RegExp(r'[:;.,]\s*([A-Z0-9/](?: ?[A-Z0-9/]){3})\s*$');
+final _reNombre =
+    RegExp(r'NOMBRE\s*[:;.]?\s*(.+?)\s*(?:DN[I1L]|$)', dotAll: true);
+final _reTelefono = RegExp(r'TEL[EÉ]F[O0]N[O0]\s*[:;.]?\s*([0-9OQDILSB](?: ?[0-9OQDILSB]){8})');
+// Títulos del voucher con la I leída como l/1 ("Destlno", "DESTINATARlO").
+final _reDestinatario = RegExp(r'DEST[I1L]NATAR[I1L][O0]');
+final _reDestino = RegExp(r'DEST[I1L]N[O0](?!\w)');
+final _reTicket = RegExp(r'T[I1L]CK[EF]T\s*SHAL[O0]M');
+final _reFinCabecera = RegExp(r'\bDATOS\b|NRO|[O0]R\s?D\s?[EÉFIL1]?\s?N');
+
+String _aDigitos(String s) =>
+    s.replaceAll(' ', '').split('').map((c) => _aDigito[c] ?? c).join();
 
 ComprobanteShalom parsearComprobanteShalom(String texto) {
   final t = texto.toUpperCase();
 
   // Nro. de orden: el que más se repite (arriba + declaración jurada).
-  final ordenes = _reOrden
-      .allMatches(t)
-      // Letras al final son el inicio de la palabra siguiente ("…185DICE"),
-      // no dígitos mal leídos: solo se corrigen las de en medio.
-      .map((m) => m.group(1)!.replaceFirst(RegExp(r'[A-Z]+$'), ''))
-      .map((o) => o.split('').map((c) => _aDigito[c] ?? c).join())
-      .where((o) => o.length >= 8)
-      .where((o) => RegExp(r'^\d+$').hasMatch(o))
-      .toList();
+  // A igual cantidad gana uno "limpio" (9 dígitos exactos, sin nada pegado):
+  // la orden de arriba casi siempre viene pegada al CÓDIGO.
+  final ordenes = <({String num, bool limpio})>[];
+  for (final m in _reOrden.allMatches(t)) {
+    final crudo = m.group(1)!;
+    final num = _aDigitos(crudo);
+    if (num.length < _largoOrden) continue;
+    final siguiente = m.end < t.length ? t[m.end] : ' ';
+    ordenes.add((
+      num: num.substring(0, _largoOrden),
+      // 9 dígitos de verdad y después un espacio o nada pegado.
+      limpio: RegExp(r'^\d{9}(?: |$)').hasMatch(crudo) &&
+          (crudo.length > _largoOrden ||
+              !RegExp(r'[A-Z0-9ÁÉÍÓÚ]').hasMatch(siguiente)),
+    ));
+  }
+  if (ordenes.isEmpty) {
+    for (final m in _reNueveDigitos.allMatches(t)) {
+      ordenes.add((num: m.group(1)!, limpio: true));
+    }
+  }
   var orden = '';
   var veces = 0;
+  var limpio = false;
   for (final o in ordenes) {
-    final n = ordenes.where((x) => x == o).length;
-    if (n > veces) {
-      orden = o;
+    final n = ordenes.where((x) => x.num == o.num).length;
+    final esLimpio = ordenes.any((x) => x.num == o.num && x.limpio);
+    if (n > veces || (n == veces && esLimpio && !limpio)) {
+      orden = o.num;
       veces = n;
+      limpio = esLimpio;
     }
   }
 
-  final codigo = _reCodigo.firstMatch(t)?.group(1) ?? '';
+  final codigo = (_reCodigo.firstMatch(t)?.group(1) ?? _codigoFinDeLinea(t))
+      .replaceAll(' ', '')
+      // El 7 impreso se lee a veces como "/"; el código nunca lleva "/".
+      .replaceAll('/', '7');
 
   // Nombre y teléfono: los del destinatario, no los del remitente.
-  final iDest = t.indexOf('DESTINATARIO');
+  final iDest = _reDestinatario.firstMatch(t)?.start ?? -1;
   final bloqueDest = iDest >= 0 ? t.substring(iDest) : '';
   var destinatario = _unirEspacios(_reNombre.firstMatch(bloqueDest)?.group(1) ?? '');
   // Sin "DNI" después (OCR incompleto) la captura llegaría al final del texto.
   if (destinatario.length > 60) destinatario = destinatario.substring(0, 60);
-  final telefono = _reTelefono.firstMatch(bloqueDest)?.group(1) ?? '';
+  final tel = _reTelefono.firstMatch(bloqueDest)?.group(1);
+  final telefono = tel == null ? '' : _aDigitos(tel);
 
   return ComprobanteShalom(
     orden: orden,
@@ -83,24 +150,68 @@ ComprobanteShalom parsearComprobanteShalom(String texto) {
     destinatario: destinatario,
     telefono: telefono,
     zonaDestino: _zonaDestino(t),
+    texto: texto,
   );
+}
+
+/// Una línea del OCR con su posición en la foto (píxeles).
+typedef LineaOcr = ({String texto, double izq, double arriba, double abajo});
+
+/// Rearma el texto por filas de la foto: une las líneas que están a la misma
+/// altura, de izquierda a derecha. ML Kit a veces separa en bloques distintos
+/// una etiqueta y su valor cuando hay mucho espacio entre ellos
+/// ("CÓDIGO:      CT7T") y el valor termina lejos en el texto.
+String unirPorFilas(List<LineaOcr> lineas) {
+  double centro(LineaOcr l) => (l.arriba + l.abajo) / 2;
+  final ordenadas = [...lineas]..sort((a, b) => centro(a).compareTo(centro(b)));
+  final filas = <List<LineaOcr>>[];
+  for (final l in ordenadas) {
+    final fila = filas.isEmpty ? null : filas.last;
+    final base = fila?.first;
+    // Misma fila si su centro cae dentro de la altura de la primera línea.
+    if (base != null && centro(l) >= base.arriba && centro(l) <= base.abajo) {
+      fila!.add(l);
+    } else {
+      filas.add([l]);
+    }
+  }
+  return filas.map((f) {
+    f.sort((a, b) => a.izq.compareTo(b.izq));
+    return f.map((l) => l.texto).join(' ');
+  }).join('\n');
+}
+
+/// Código sin etiqueta reconocible: lo último de la primera línea con
+/// "ORDEN" (en el voucher, "NRO. ORDEN: … CÓDIGO: XXXX").
+String _codigoFinDeLinea(String t) {
+  for (final linea in t.split('\n')) {
+    if (!_reOrden.hasMatch(linea)) continue;
+    return _reFinDeLinea.firstMatch(linea)?.group(1) ?? '';
+  }
+  return '';
 }
 
 /// Cabecera (agencia en letras grandes) + bloque "Destino:". Deja fuera el
 /// "Origen:" y los datos del remitente, que son siempre los de la tienda.
 String _zonaDestino(String t) {
   final partes = <String>[];
-  final iTicket = t.indexOf('TICKET SHALOM');
-  if (iTicket >= 0) {
-    final fin = t.indexOf('ORDEN', iTicket);
-    partes.add(t.substring(iTicket + 13, fin >= 0 ? fin : t.length));
+  final ticket = _reTicket.firstMatch(t);
+  if (ticket != null) {
+    // Hasta "DATOS"/"NRO. ORDEN"; si no aparecen, unas pocas líneas: nunca
+    // el resto del texto, que trae el origen y el remitente.
+    final fin = _reFinCabecera.firstMatch(t.substring(ticket.end))?.start;
+    final hasta = fin != null
+        ? ticket.end + fin
+        : (ticket.end + 120).clamp(0, t.length);
+    partes.add(t.substring(ticket.end, hasta));
   }
-  final iDestino = t.indexOf('DESTINO');
+  final iDestino = _reDestino.firstMatch(t)?.start ?? -1;
   if (iDestino >= 0) {
-    var fin = t.indexOf('REMITENTE', iDestino);
-    if (fin < 0) fin = t.indexOf('DESTINATARIO', iDestino);
-    if (fin < 0) fin = (iDestino + 300).clamp(0, t.length);
-    partes.add(t.substring(iDestino, fin));
+    final resto = t.substring(iDestino);
+    final fin = RegExp('REMITENTE').firstMatch(resto)?.start ??
+        _reDestinatario.firstMatch(resto)?.start ??
+        min(300, resto.length);
+    partes.add(resto.substring(0, fin));
   }
   return partes.join('\n');
 }

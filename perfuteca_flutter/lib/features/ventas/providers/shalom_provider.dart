@@ -5,6 +5,7 @@
 // El parseo y la búsqueda de la venta son puros: core/utils/comprobante_shalom.dart.
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
@@ -21,14 +22,81 @@ import 'package:share_plus/share_plus.dart';
 // ── OCR ───────────────────────────────────────────────────────────────────────
 
 /// Lee el texto de la foto y extrae orden, código, destinatario y destino.
+/// Si falta la orden o el código y la foto es chica, vuelve a leer una copia
+/// ampliada ([_fotoAmpliada]) y completa lo que falte.
 Future<ComprobanteShalom> leerComprobanteShalom(String rutaFoto) async {
   final lector = TextRecognizer(script: TextRecognitionScript.latin);
   try {
-    final r = await lector.processImage(InputImage.fromFilePath(rutaFoto));
-    return parsearComprobanteShalom(r.text);
+    var c = await _leer(lector, rutaFoto);
+    if (c.orden.isEmpty || c.codigo.isEmpty) {
+      try {
+        final ampliada = await _fotoAmpliada(rutaFoto);
+        if (ampliada != null) c = c.completarCon(await _leer(lector, ampliada));
+      } catch (_) {
+        // Segundo intento best-effort: queda lo de la primera lectura.
+      }
+    }
+    return c;
   } finally {
     await lector.close();
   }
+}
+
+/// Ancho desde el que la foto ya tiene letra de sobra para ML Kit (pide
+/// ≥16 px por letra; en un voucher de ~880 px la línea de la orden queda
+/// en ~18 px, al límite).
+const _anchoMinOcr = 1600;
+const _anchoAmpliada = 2000;
+
+/// Copia ampliada de una foto chica (PNG temporal), o null si no hace falta.
+/// En un ticket alto ya recortado solo la mitad de arriba: orden, código,
+/// destino y destinatario están ahí, y así la imagen no pesa de más.
+Future<String?> _fotoAmpliada(String ruta) async {
+  final codec = await ui.instantiateImageCodec(await File(ruta).readAsBytes());
+  final img = (await codec.getNextFrame()).image;
+  codec.dispose();
+  try {
+    if (img.width >= _anchoMinOcr) return null;
+    final escala = _anchoAmpliada / img.width;
+    final altoFuente =
+        img.height > img.width * 2 ? img.height / 2 : img.height.toDouble();
+    const w = _anchoAmpliada;
+    final h = (altoFuente * escala).round();
+    final grabadora = ui.PictureRecorder();
+    ui.Canvas(grabadora).drawImageRect(
+      img,
+      Rect.fromLTWH(0, 0, img.width.toDouble(), altoFuente),
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      Paint()..filterQuality = FilterQuality.high,
+    );
+    final ampliada = await grabadora.endRecording().toImage(w, h);
+    final png = await ampliada.toByteData(format: ui.ImageByteFormat.png);
+    ampliada.dispose();
+    if (png == null) return null;
+    final f = File('${(await getTemporaryDirectory()).path}/shalom_ocr_ampliada.png');
+    await f.writeAsBytes(png.buffer.asUint8List(), flush: true);
+    return f.path;
+  } finally {
+    img.dispose();
+  }
+}
+
+/// Una pasada de OCR: texto tal cual y, para lo que falte, rearmado por filas.
+Future<ComprobanteShalom> _leer(TextRecognizer lector, String ruta) async {
+  final r = await lector.processImage(InputImage.fromFilePath(ruta));
+  final crudo = parsearComprobanteShalom(r.text);
+  // Lo que falte se busca en el texto rearmado por filas de la foto.
+  final lineas = <LineaOcr>[
+    for (final b in r.blocks)
+      for (final l in b.lines)
+        (
+          texto: l.text,
+          izq: l.boundingBox.left,
+          arriba: l.boundingBox.top,
+          abajo: l.boundingBox.bottom,
+        ),
+  ];
+  return crudo.completarCon(parsearComprobanteShalom(unirPorFilas(lineas)));
 }
 
 // ── Escáner de documentos ─────────────────────────────────────────────────────

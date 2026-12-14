@@ -50,6 +50,69 @@ DNI: 33333333 - Telefono: 933333333
 TIENDA DEMO CON ORDEN: 100000002 DICE DECLARAR
 ''';
 
+// Vouchers reales (Tarapoto, Cañete, Tumbes) con los errores de lectura que
+// muestran sus fotos: último dígito de la orden pegado a "CÓDIGO" (el 5 se ve
+// como S), números/código claros con espacios, "Destlno", "DNl", "ORDI N" en
+// la declaración y "DATOS" impreso encima de "TERRESTRE". Datos personales
+// inventados: el repo es público.
+const _tarapoto = '''
+SHALOM EMPRESARIAL S.A.C
+DATOS TICKET SHALOM
+SAN MARTIN - TARAPOTO
+JR LEONCIO PRADO - TERRESTRE
+DATOS
+NRO. ORDEN: 1073959 45CÓDIGO: CT/T
+Fecha Emisión: 2026-12-09 17:10:35
+Origen: AV. FICTICIA MZ. A LT. 07, URB. DEMO, SAN MARTÍN DE
+PORRES - LIMA - LIMA
+Destlno: JR. INVENTADO N° 100, REFERENCIA: A UNA CUADRA
+- SAN MARTIN / TARAPOTO / JR LEONCIO PRADO -
+TERRESTRE
+DATOS DEL REMITENTE
+Nombre: TIENDA DEMO REMITENTE
+DNl: 11111111 - Telefono: 911111111
+DATOS DEL DESTINATARIO
+Nombre: QUISPE MAMANI ROSA ELENA
+DNl: 22222222 - Telefono: 9220 22222
+ENTREGA
+DECLARACIÓN JURADA
+EL (A) SENOR (A) TIENDA DEMO CON ORDEN: 107395945 DICE DECLARAR
+''';
+
+const _canete = '''
+DATOS TICKET SHALOM
+CAÑETE - SAN VICENTE DE CANET
+CAÑETE SAN VICENTE -
+TERRDATOSESTRE
+NRO. ORDEN: 107514185CÓDIGO: T93W
+Origen: AV. FICTICIA MZ. A LT. 07, SAN MARTÍN DE PORRES
+Destlno: AA.HH. INVENTADO MZ. B LT. 12, SAN VICENTE DE CAÑETE - CAÑETE / SAN
+VICENTE DE CANET / CAÑETE SAN VICENTE - TERRESTRE
+DATOS DEL REMITENTE
+Nombre: TIENDA DEMO REMITENTE
+DATOS DEL DESTINATARIO
+Nombre: HUAMAN CCAMA LUZ MARINA
+DNI: 33333333 - Telefono: 933333333
+TIENDA DEMO CON ORDEN: 107514185 DICE DECLARAR
+''';
+
+const _tumbes = '''
+DATOS TICKET SHALOM
+TUMBES - TUMBES
+TUMBES PUYANGO - TERRESTRE
+DATOS
+NRO. ORDEN: 10739620SCÓDIGO: H CWM
+Origen: AV. FICTICIA MZ. A LT. 07, SAN MARTÍN DE PORRES
+Destlno: URB. INVENTADA MZ. 28-A LOTE 03 - TUMBES / TUMBES / TUMBES
+PUYANGO - TERRESTRE
+DATOS DEL REMITENTE
+Nombre: TIENDA DEMO REMITENTE
+DATOS DEL DESTINATARIO
+Nombre: CONDORI APAZA NELLY RUTH
+DNI: 44444444 - Telefono: 944444444
+TIENDA DEMO CON ORDI N: 107396205 DICE DECLARAR
+''';
+
 OrdenAgrupada _orden(String id, String comprador, String direccion,
         {String celular = '900000000'}) =>
     OrdenAgrupada(idCompra: id, items: [
@@ -103,6 +166,146 @@ void main() {
           'NRO. ORDEN: 100000001 CÓDIGO: K7PX\nCON ORDEN: 100000001DICE DECLARAR');
       expect(c.orden, '100000001');
       expect(c.ordenConfirmada, isTrue);
+    });
+
+    // En el voucher impreso el último dígito de la orden toca la C de
+    // "CÓDIGO": el OCR los junta o se come la C.
+    test('C de CÓDIGO comida por el dígito pegado', () {
+      final c = parsearComprobanteShalom(
+          'NRO. ORDEN: 1073962056ÓDIGO: HCWM\n'
+          'CON ORDEN: 107396205 DICE DECLARAR');
+      expect(c.orden, '107396205');
+      expect(c.ordenConfirmada, isTrue);
+      expect(c.codigo, 'HCWM');
+    });
+
+    test('etiqueta CÓDIGO mal leída (C0DIG0, GÓDIGO)', () {
+      expect(parsearComprobanteShalom('ORDEN: 107514185C0DIG0: T93W').codigo,
+          'T93W');
+      expect(parsearComprobanteShalom('ORDEN: 107514185GÓDIGO: T93W').codigo,
+          'T93W');
+    });
+
+    test('7 del código leído como /', () {
+      final c = parsearComprobanteShalom('NRO. ORDEN: 107395945CÓDIGO: CT/T');
+      expect(c.codigo, 'CT7T');
+    });
+
+    test('etiqueta irreconocible: código al final de la línea de la orden', () {
+      final c = parsearComprobanteShalom(
+          'NRO. ORDEN: 107395945EÓBIG0: CT7T\nFecha Emisión: 2026-12-09');
+      expect(c.orden, '107395945');
+      expect(c.codigo, 'CT7T');
+    });
+
+    test('orden arriba mal leída: manda la de la declaración', () {
+      final c = parsearComprobanteShalom(
+          'NRO. ORDEN: 10739594ECÓDIGO: CT7T\n'
+          'ROCHA GOMEZ CON ORDEN: 107395945 DICE DECLARAR');
+      expect(c.orden, '107395945');
+    });
+
+    test('sin la palabra ORDEN: número de 9 dígitos que no es teléfono', () {
+      final c = parsearComprobanteShalom(
+          'NRO. 0RDFN 107395945\n'
+          'DNI: 72662851 - Telefono: 935973674\n'
+          'RUC 20512528458\n'
+          'CON ORDFN 107395945 DICE');
+      expect(c.orden, '107395945');
+      expect(c.ordenConfirmada, isTrue);
+    });
+
+    test('ORDEN ilegible: 9 dígitos sueltos, sin DNI, celular ni RUC', () {
+      final c = parsearComprobanteShalom(
+          'NRO. 0RBEM 107395945\n'
+          'DNI: 72662851 - Telefono: 935973674\n'
+          'RUC 20512528458\n'
+          'SEÑOR CON 0RBEM 107395945 DICE');
+      expect(c.orden, '107395945');
+    });
+
+    test('código en otro bloque del OCR: se une por posición en la foto', () {
+      // ML Kit separó "CT7T" de su etiqueta y lo dejó al final del texto.
+      final lineas = <LineaOcr>[
+        (texto: 'NRO. ORDEN: 107395945CÓDIGO:', izq: 10, arriba: 100, abajo: 120),
+        (texto: 'Fecha Emisión: 2026-12-09', izq: 10, arriba: 125, abajo: 143),
+        (texto: 'CT7T', izq: 400, arriba: 98, abajo: 121),
+      ];
+      final crudo = parsearComprobanteShalom(
+          lineas.map((l) => l.texto).join('\n'));
+      expect(crudo.codigo, isEmpty);
+
+      final filas = unirPorFilas(lineas);
+      expect(filas.split('\n').first, 'NRO. ORDEN: 107395945CÓDIGO: CT7T');
+      final c = crudo.completarCon(parsearComprobanteShalom(filas));
+      expect(c.codigo, 'CT7T');
+      expect(c.orden, '107395945');
+      expect(c.texto, crudo.texto);
+    });
+
+    test('completarCon no pisa lo ya leído', () {
+      const a = ComprobanteShalom(orden: '107395945', codigo: '');
+      const b = ComprobanteShalom(
+          orden: '999999999', ordenConfirmada: true, codigo: 'HCWM');
+      final c = a.completarCon(b);
+      expect(c.orden, '107395945');
+      expect(c.ordenConfirmada, isFalse);
+      expect(c.codigo, 'HCWM');
+    });
+
+    test('voucher Tarapoto: orden con espacio, código con /', () {
+      final c = parsearComprobanteShalom(_tarapoto);
+      expect(c.orden, '107395945');
+      expect(c.ordenConfirmada, isTrue);
+      expect(c.codigo, 'CT7T');
+      expect(c.destinatario, 'QUISPE MAMANI ROSA ELENA');
+      expect(c.telefono, '922022222');
+      expect(c.zonaDestino, contains('LEONCIO'));
+      expect(c.zonaDestino, contains('INVENTADO'));
+      expect(c.zonaDestino, isNot(contains('FICTICIA')));
+    });
+
+    test('voucher Cañete: DATOS impreso encima de TERRESTRE', () {
+      final c = parsearComprobanteShalom(_canete);
+      expect(c.orden, '107514185');
+      expect(c.ordenConfirmada, isTrue);
+      expect(c.codigo, 'T93W');
+      expect(c.destinatario, 'HUAMAN CCAMA LUZ MARINA');
+      expect(c.zonaDestino, contains('VICENTE'));
+      expect(c.zonaDestino, isNot(contains('FICTICIA')));
+    });
+
+    test('voucher Tumbes: 5 leído como S y ORDI N en la declaración', () {
+      final c = parsearComprobanteShalom(_tumbes);
+      expect(c.orden, '107396205');
+      expect(c.ordenConfirmada, isTrue);
+      expect(c.codigo, 'HCWM');
+      expect(c.destinatario, 'CONDORI APAZA NELLY RUTH');
+      expect(c.zonaDestino, contains('PUYANGO'));
+    });
+
+    test('sin ORDEN legible la cabecera no se traga el origen', () {
+      final c = parsearComprobanteShalom('DATOS TICKET SHALOM\n'
+          'TUMBES PUYANGO - TERRESTRE\n${'X ' * 80}\n'
+          'Origen: AV. FICTICIA, SAN MARTÍN DE PORRES');
+      expect(c.zonaDestino, contains('PUYANGO'));
+      expect(c.zonaDestino, isNot(contains('FICTICIA')));
+    });
+
+    test('las ventas reales se encuentran por nombre + agencia', () {
+      final pendientes = [
+        _orden('V1', 'Rosa Quispe', 'Tarapoto Jr Leoncio Prado'),
+        _orden('V2', 'Nelly Condori', 'Tumbes Puyango'),
+        _orden('V3', 'Luz Huaman', 'Cañete San Vicente'),
+      ];
+      for (final (texto, id) in [(_tarapoto, 'V1'), (_tumbes, 'V2'), (_canete, 'V3')]) {
+        final cands = candidatasShalom(parsearComprobanteShalom(texto), pendientes);
+        expect(eleccionAutomatica(cands)?.idCompra, id);
+      }
+    });
+
+    test('guarda el texto leído para poder revisarlo', () {
+      expect(parsearComprobanteShalom('hola').texto, 'hola');
     });
 
     test('sin DNI después del nombre no se traga el resto del texto', () {

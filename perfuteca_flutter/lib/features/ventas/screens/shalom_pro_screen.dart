@@ -43,6 +43,17 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
 
   bool get _enSeguimiento => _url.contains('/seguimientoenvios');
 
+  @override
+  void initState() {
+    super.initState();
+    // Solo en una compilación de diagnóstico
+    // (--dart-define=INSPECCIONAR_WEB=true): deja ver la página desde la
+    // laptop (chrome://inspect). Nunca en el APK normal.
+    if (const bool.fromEnvironment('INSPECCIONAR_WEB')) {
+      InAppWebViewController.setWebContentsDebuggingEnabled(true);
+    }
+  }
+
   Future<void> _leer() async {
     final web = _web;
     if (web == null || _leyendo) return;

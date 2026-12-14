@@ -14,6 +14,7 @@ import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:perfuteca/core/utils/comprobante_shalom.dart';
+import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
@@ -309,6 +310,12 @@ final ordenesShalomYaGuardadasProvider = FutureProvider<Set<String>>((ref) async
     return delCelular;
   }
 });
+
+/// Detalle (celular y destino) de los envíos de Shalom Pro ya leídos, por
+/// orden, mientras la app siga abierta: al volver a leer no se abre otra vez
+/// su "Ver detalle". Solo en memoria.
+final detallesShalomProProvider =
+    Provider<Map<String, EnvioShalomPro>>((ref) => <String, EnvioShalomPro>{});
 
 // ── Guardar y enviar ──────────────────────────────────────────────────────────
 

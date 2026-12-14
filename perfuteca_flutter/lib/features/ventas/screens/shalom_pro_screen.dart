@@ -47,7 +47,17 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
   /// "Ver detalle" leídos / por leer mientras se lee (null: aún en la lista).
   (int, int)? _progreso;
 
+  /// Leer sola la primera vez que se llega a Seguimiento de envíos (o tras
+  /// iniciar sesión, si la página la pedía).
+  bool _leerAlLlegar = true;
+
   bool get _enSeguimiento => _url.contains('/seguimientoenvios');
+
+  void _quizasLeerSola() {
+    if (!_leerAlLlegar || _leyendo || !_enSeguimiento) return;
+    _leerAlLlegar = false;
+    _leer(sola: true);
+  }
 
   @override
   void initState() {
@@ -60,7 +70,9 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     }
   }
 
-  Future<void> _leer() async {
+  /// [sola]: lectura al llegar a la página; si Shalom pide iniciar sesión
+  /// no avisa nada (ya se ve el formulario) y vuelve a leer sola después.
+  Future<void> _leer({bool sola = false}) async {
     final web = _web;
     if (web == null || _leyendo) return;
     setState(() {
@@ -74,6 +86,7 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
         .timeout(const Duration(seconds: 25))
         .then<void>((_) {}, onError: (_) {});
     if (!mounted) return;
+    final detalles = ref.read(detallesShalomProProvider);
     final guardadas = await ref
         .refresh(ordenesShalomYaGuardadasProvider.future)
         .catchError((_) => <String>{});
@@ -89,7 +102,10 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       final r = await web.callAsyncJavaScript(
         functionBody: jsLeerShalomPro,
         arguments: {
-          'guardadas': ordenesYaGuardadas(pendientes, guardadas).toList(),
+          'saltar': {
+            ...ordenesYaGuardadas(pendientes, guardadas),
+            ...detalles.keys,
+          }.toList(),
         },
       ).timeout(const Duration(seconds: 120));
       lectura = lecturaDeShalomPro(r?.value?.toString());
@@ -104,7 +120,17 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       _progreso = null;
     });
 
-    final envios = lectura.envios;
+    // Lo ya leído en otra pasada completa a los que hoy no abrieron detalle.
+    final envios = [
+      for (final e in lectura.envios) e.conDetalleDe(detalles[e.orden]),
+    ];
+    for (final e in envios) {
+      if (e.tieneDetalle) detalles[e.orden] = e;
+    }
+    if (sola && lectura.sesionCerrada) {
+      _leerAlLlegar = true;
+      return;
+    }
     if (envios.isEmpty) {
       _aviso(mensajeLecturaVacia(
         lectura,
@@ -243,11 +269,14 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
                       _cargando = false;
                       _url = url?.toString() ?? '';
                     });
+                    _quizasLeerSola();
                   }
                 },
                 onUpdateVisitedHistory: (_, url, __) {
                   // Shalom Pro navega sin recargar (Vue): la URL cambia aquí.
-                  if (mounted) setState(() => _url = url?.toString() ?? '');
+                  if (!mounted) return;
+                  setState(() => _url = url?.toString() ?? '');
+                  _quizasLeerSola();
                 },
               ),
             ),

@@ -257,4 +257,54 @@ void main() {
       {'107000060', '107000061'},
     );
   });
+
+  group('tanda: saltados y resumen', () {
+    const a = EnvioShalomPro(orden: '107000080', codigo: 'JPWW', nombre: 'Rosa');
+    const b = EnvioShalomPro(orden: '107000081', codigo: 'NHJH', nombre: 'Nelly');
+    const c = EnvioShalomPro(orden: '107000082', codigo: '9KJ3');
+
+    test('guardar, saltar y terminar: resumen con los que faltan', () {
+      final t = TandaShalom.dePro(const [a, b, c], ventas: const {'107000081': 'V2'})!;
+      final fin = t.avanzar(guardada: 'V1').avanzar().avanzar(guardada: 'V3');
+      expect(fin.terminada, isTrue);
+      expect(fin.sinGuardar.map((e) => e.orden), ['107000081']);
+      expect(resumenTandaPro(fin), '2 guardados · 1 quedó sin guardar: Nelly.');
+      // Reabrir conserva la venta propuesta.
+      final otra = TandaShalom.dePro(fin.sinGuardar, ventas: fin.ventas)!;
+      expect(otra.ventaPropuesta, 'V2');
+    });
+
+    test('cerrada a medias: cuentan también los no vistos (sin nombre: la orden)', () {
+      final t = TandaShalom.dePro(const [a, b, c])!.avanzar(guardada: 'V1');
+      expect(resumenTandaPro(t), '1 guardado · 2 quedaron sin guardar: Nelly, 107000082.');
+    });
+
+    test('todo guardado, un solo envío o tanda de fotos: sin resumen', () {
+      final todo = TandaShalom.dePro(const [a, b])!.avanzar(guardada: 'V1').avanzar(guardada: 'V2');
+      expect(resumenTandaPro(todo), isNull);
+      expect(resumenTandaPro(TandaShalom.dePro(const [a])!.avanzar()), isNull);
+      expect(resumenTandaPro(TandaShalom.desde(['x.jpg', 'y.jpg'])!.avanzar()), isNull);
+    });
+  });
+
+  group('conDetalleDe', () {
+    const sin = EnvioShalomPro(orden: '107000090', codigo: 'JPWW', nombre: 'Rosa');
+    const con = EnvioShalomPro(
+        orden: '107000090', codigo: 'JPWW', celular: '900000001', destino: 'Tarapoto');
+
+    test('completa celular y destino de la misma orden', () {
+      final e = sin.conDetalleDe(con);
+      expect((e.celular, e.destino, e.nombre), ('900000001', 'Tarapoto', 'Rosa'));
+      expect(e.tieneDetalle, isTrue);
+    });
+
+    test('otra orden o sin dato previo: igual', () {
+      expect(sin.conDetalleDe(null), same(sin));
+      expect(
+        sin.conDetalleDe(const EnvioShalomPro(orden: '107000091', codigo: 'X', celular: '1')),
+        same(sin),
+      );
+      expect(sin.tieneDetalle, isFalse);
+    });
+  });
 }

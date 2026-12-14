@@ -42,7 +42,13 @@ Future<void> mostrarEnvioShalom(
     ),
     builder: (_) => EnvioShalomSheet(orden: orden, tanda: tanda),
   );
-  if (r == null) return;
+  if (r == null) {
+    // Cerrado a medias una tanda de Shalom Pro ya empezada: avisar qué falta.
+    if (tanda != null && tanda.numero > 1 && navigator.mounted) {
+      await _resumenTanda(navigator.context, tanda);
+    }
+    return;
+  }
 
   final texto = r.texto;
   if (texto != null) {
@@ -59,7 +65,7 @@ Future<void> mostrarEnvioShalom(
       // "Escanear otro" solo al terminar: en tanda el siguiente se abre solo.
       // Tras una tanda de Shalom Pro no: ahí no se escaneó nada.
       final escaneo = orden == null &&
-          r.siguiente == null &&
+          (r.siguiente?.terminada ?? true) &&
           tanda?.envioActual == null;
       messenger.showSnackBar(SnackBar(
         content: Text(texto),
@@ -83,14 +89,48 @@ Future<void> mostrarEnvioShalom(
   // última pendiente Shalom el botón "Escanear" desaparece y la tanda se
   // cortaría.
   final siguiente = r.siguiente;
-  if (siguiente != null && navigator.mounted) {
+  if (siguiente == null || !navigator.mounted) return;
+  if (!siguiente.terminada) {
     await mostrarEnvioShalom(navigator.context, tanda: siguiente);
+  } else {
+    await _resumenTanda(navigator.context, siguiente);
   }
+}
+
+/// Al terminar una tanda de Shalom Pro con envíos sin guardar: cuáles
+/// quedaron y "Reabrir" para guardarlos ahora.
+Future<void> _resumenTanda(BuildContext context, TandaShalom tanda) async {
+  final texto = resumenTandaPro(tanda);
+  if (texto == null) return;
+  final navigator = Navigator.of(context);
+  final reabrir = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Tanda de Shalom Pro'),
+      content: Text(texto),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Listo'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(tanda.sinGuardar.length == 1
+              ? 'Reabrir'
+              : 'Reabrir los ${tanda.sinGuardar.length}'),
+        ),
+      ],
+    ),
+  );
+  final otra = TandaShalom.dePro(tanda.sinGuardar, ventas: tanda.ventas);
+  if (reabrir != true || otra == null || !navigator.mounted) return;
+  await mostrarEnvioShalom(navigator.context, tanda: otra);
 }
 
 /// Lo que devuelve el sheet al cerrarse (null = cerrado sin guardar: termina
 /// la tanda). [texto] null = se saltó el voucher. [entregar]: la venta a
-/// marcar entregada, si se pidió. [siguiente]: lo que queda de la tanda.
+/// marcar entregada, si se pidió. [siguiente]: lo que queda de la tanda
+/// (puede venir [TandaShalom.terminada]: entonces va el resumen).
 typedef _ResultadoEnvio = ({
   String? texto,
   bool aviso,
@@ -410,7 +450,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
 
     final tanda = _tanda;
     final prefijo = tanda == null ? '' : '${tanda.numero}/${tanda.total} · ';
-    final siguiente = tanda?.siguiente(guardada: orden.idCompra);
+    final siguiente = tanda?.avanzar(guardada: orden.idCompra);
 
     if (enviar) {
       try {
@@ -688,7 +728,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                   enabled: !ocupado,
                   onChanged: (o) => setState(() => _elegida = o),
                 ),
-                if (_textoLeido case final t?) ...[
+                if (_tanda?.envioActual case final e?) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _ComparaPro(envio: e, venta: _elegida),
+                ] else if (_textoLeido case final t?) ...[
                   const SizedBox(height: AppSpacing.xs),
                   Text(t, style: AppTextStyles.bodySmall),
                 ],
@@ -844,7 +887,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                             texto: null,
                             aviso: false,
                             entregar: null,
-                            siguiente: t.siguiente(),
+                            siguiente: t.avanzar(),
                           )),
                   child: Text(t.numero < t.total
                       ? 'Saltar este voucher'
@@ -1009,4 +1052,47 @@ class _SelectorVenta extends StatelessWidget {
       validator: (v) => v == null ? 'Elige la venta' : null,
     );
   }
+}
+
+/// Shalom Pro y la venta elegida uno sobre otro, para ver de un vistazo que
+/// son la misma clienta y la misma agencia.
+class _ComparaPro extends StatelessWidget {
+  const _ComparaPro({required this.envio, required this.venta});
+  final EnvioShalomPro envio;
+  final OrdenAgrupada? venta;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = venta;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: AppColors.primaryPale,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _fila('Shalom Pro', envio.nombre, envio.destino),
+          const SizedBox(height: AppSpacing.xs),
+          v == null
+              ? const Text('Venta: elige una arriba', style: AppTextStyles.bodySmall)
+              : _fila('Venta', v.comprador ?? '—', v.direccion ?? ''),
+        ],
+      ),
+    );
+  }
+
+  Widget _fila(String de, String nombre, String lugar) => Text.rich(
+        TextSpan(
+          style: AppTextStyles.bodySmall,
+          children: [
+            TextSpan(text: '$de: ', style: const TextStyle(fontWeight: FontWeight.w600)),
+            TextSpan(text: nombre.isEmpty ? '—' : nombre),
+            if (lugar.isNotEmpty) TextSpan(text: ' · $lugar'),
+          ],
+        ),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
 }

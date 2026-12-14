@@ -46,6 +46,25 @@ class EnvioShalomPro {
   final String destino;
   final String fecha;
 
+  /// Con el celular y destino de [otro] (misma orden, leída antes) si a
+  /// este le faltan: el detalle no se vuelve a abrir.
+  EnvioShalomPro conDetalleDe(EnvioShalomPro? otro) =>
+      otro == null || otro.orden != orden || (celular.isNotEmpty && destino.isNotEmpty)
+          ? this
+          : EnvioShalomPro(
+              orden: orden,
+              codigo: codigo,
+              estado: estado,
+              nombre: nombre,
+              dni: dni,
+              celular: celular.isNotEmpty ? celular : otro.celular,
+              destino: destino.isNotEmpty ? destino : otro.destino,
+              fecha: fecha,
+            );
+
+  /// Ya trae lo que da "Ver detalle".
+  bool get tieneDetalle => celular.isNotEmpty || destino.isNotEmpty;
+
   /// Como lectura de comprobante: orden y código confirmados (texto exacto),
   /// para reutilizar [aplicarLectura] y [candidatasShalom].
   ComprobanteShalom get comoComprobante => ComprobanteShalom(
@@ -277,8 +296,9 @@ OrdenAgrupada? ventaParaEnvioPro({
 /// están siempre en la página y una va oculta. Por cada envío abre "Ver
 /// detalle" para sacar celular y destino, con tope de tiempo: sin detalle
 /// solo se pierde ayuda para elegir la venta, nunca orden ni código.
-/// Argumento `guardadas` (lista de órdenes): a esas no se les abre el
-/// detalle, así el tiempo se va en los envíos nuevos. Avisa el avance por
+/// Argumento `saltar` (lista de órdenes): a esas no se les abre el
+/// detalle (ya guardadas, o con detalle leído antes en esta sesión), así el
+/// tiempo se va en los envíos nuevos. Avisa el avance por
 /// [handlerProgresoShalomPro].
 ///
 /// Devuelve `{sesion, vista, filas, envios: [{estado, orden, codigo, nombre,
@@ -294,7 +314,7 @@ const hijos = (el) => (el ? [...el.children].map(texto) : []);
 const pideSesion = () => !!document.querySelector('input[type="password"]');
 // La orden de 9 dígitos de un texto como "N° Orden: 123456789".
 const nueve = (t) => ((t || '').replace(/\s/g, '').match(/(?<!\d)\d{9}(?!\d)/) || [''])[0];
-const yaGuardadas = new Set(typeof guardadas !== 'undefined' && Array.isArray(guardadas) ? guardadas : []);
+const yaGuardadas = new Set(typeof saltar !== 'undefined' && Array.isArray(saltar) ? saltar : []);
 const avisar = (n, total) => {
   try {
     const p = window.flutter_inappwebview.callHandler('progresoShalomPro', n, total);
@@ -416,7 +436,7 @@ const detallePanel = async (e) => {
 };
 
 // "Ver detalle" de la vista que se ve (tarjeta en celular, panel en
-// escritorio; si una falla, la otra), solo de los envíos aún no guardados.
+// escritorio; si una falla, la otra), solo de los que no vienen en `saltar`.
 // Como mucho 60 s en total; si los 2 primeros no abren (o 3 seguidos), se
 // deja y se devuelve lo de la lista.
 const porVer = envios.filter((e) => e.orden && !yaGuardadas.has(nueve(e.orden)));

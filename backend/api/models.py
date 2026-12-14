@@ -13,6 +13,7 @@ Modelo de paginación:
   Todos los endpoints de lista devuelven Paginated[T] con metadata.
   Flutter puede implementar infinite scroll con has_more + offset.
 """
+import re
 from datetime import date
 from typing import Annotated, Generic, Optional, TypeVar
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -296,6 +297,14 @@ class ShalomEnvioUpdate(BaseModel):
     def _solo_digitos(cls, v: str) -> str:
         if not v.isdigit():
             raise ValueError("el Nro. de orden solo lleva números")
+        return v
+
+    @field_validator("clave")
+    @classmethod
+    def _clave_4_digitos(cls, v: str) -> str:
+        # La clave de Shalom son siempre 4 números (mismo control que en Flutter).
+        if not re.fullmatch(r"[0-9]{4}", v):
+            raise ValueError("la clave son 4 números")
         return v
 
 

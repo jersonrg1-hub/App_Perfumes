@@ -563,11 +563,11 @@ def guardar_envio_shalom(
     USER_ENTERED) para que una clave como "0482" no pierda el cero. No toca
     Estado ni stock: solo parchea el caché de ventas, sin invalidar stats.
     Verifica antes que filas_sheet sigan siendo de id_venta (409 si no), y
-    409 `orden_repetida` si el Nro. de orden ya está en otra venta (salvo
-    permitir_repetida).
+    409 `orden_repetida` si el Nro. de orden ya está en otra venta, solo si
+    la app manda permitir_repetida=false (las versiones viejas no lo mandan).
     """
     _filas_de_la_venta(repo, id_venta, body.filas_sheet)
-    if not body.permitir_repetida:
+    if body.permitir_repetida is False:
         otra = _orden_shalom_en_otra_venta(repo, body.orden, id_venta)
         if otra:
             raise HTTPException(status_code=409, detail={

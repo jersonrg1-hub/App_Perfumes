@@ -199,7 +199,8 @@ def test_guardar_shalom_orden_repetida_en_otra_venta_409():
     _cache_con([_FILA_V9, _FILA_V1])
     repo = _repo_de("V1")
     with pytest.raises(HTTPException) as exc:
-        ventas_route.guardar_envio_shalom("V1", _body(filas_sheet=[2]), repo=repo)
+        ventas_route.guardar_envio_shalom(
+            "V1", _body(filas_sheet=[2], permitir_repetida=False), repo=repo)
     assert exc.value.status_code == 409
     assert exc.value.detail == {
         "codigo": "orden_repetida", "id_venta": "V9", "comprador": "Ana Salazar",
@@ -211,9 +212,18 @@ def test_guardar_shalom_orden_repetida_en_otra_venta_409():
 def test_guardar_shalom_misma_venta_no_es_repetida():
     _cache_con([{**_FILA_V9, "ID_Compra": "V1", "fila_sheet": 2}])
     repo = _repo_de("V1")
-    ventas_route.guardar_envio_shalom("V1", _body(filas_sheet=[2]), repo=repo)
+    ventas_route.guardar_envio_shalom(
+        "V1", _body(filas_sheet=[2], permitir_repetida=False), repo=repo)
     repo.update_sales_multi_batch.assert_called_once()
     deps._cache_ventas.clear()
+
+
+def test_guardar_shalom_app_vieja_no_revisa_repetida():
+    """Sin permitir_repetida (APK anterior) se guarda como antes."""
+    _cache_con([_FILA_V9, _FILA_V1])
+    repo = _repo_de("V1")
+    ventas_route.guardar_envio_shalom("V1", _body(filas_sheet=[2]), repo=repo)
+    repo.update_sales_multi_batch.assert_called_once()
 
 
 def test_guardar_shalom_permitir_repetida():

@@ -91,6 +91,9 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
                     icon: Icons.check_circle_outline_rounded,
                     title: '¡Todo entregado!',
                     subtitle: 'No hay órdenes pendientes',
+                    // Para revisar Shalom Pro aunque no haya ventas que
+                    // completar (los envíos ya guardados no se proponen).
+                    action: _BotonShalomPro(),
                   ),
                 ),
               ),
@@ -170,13 +173,7 @@ class _ListaOrdenes extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => traerDeShalomPro(context),
-                    icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                    label: const Text('Traer de Shalom Pro'),
-                  ),
-                ),
+                const Expanded(child: _BotonShalomPro()),
               ],
             ),
           ),
@@ -195,6 +192,7 @@ class _ListaOrdenes extends StatelessWidget {
                           icon: Icons.check_circle_outline_rounded,
                           title: vacioTitulo,
                           subtitle: 'Todo entregado en este grupo',
+                          action: mostrarEscaner ? const _BotonShalomPro() : null,
                         ),
                       ),
                     ),
@@ -222,6 +220,20 @@ class _ListaOrdenes extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Abre Shalom Pro para traer orden y código de los envíos.
+class _BotonShalomPro extends StatelessWidget {
+  const _BotonShalomPro();
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton.icon(
+      onPressed: () => traerDeShalomPro(context),
+      icon: const Icon(Icons.cloud_download_outlined, size: 18),
+      label: const Text('Traer de Shalom Pro'),
     );
   }
 }

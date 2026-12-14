@@ -48,7 +48,11 @@ ComprobanteShalom parsearComprobanteShalom(String texto) {
   // Nro. de orden: el que más se repite (arriba + declaración jurada).
   final ordenes = _reOrden
       .allMatches(t)
-      .map((m) => m.group(1)!.split('').map((c) => _aDigito[c] ?? c).join())
+      // Letras al final son el inicio de la palabra siguiente ("…185DICE"),
+      // no dígitos mal leídos: solo se corrigen las de en medio.
+      .map((m) => m.group(1)!.replaceFirst(RegExp(r'[A-Z]+$'), ''))
+      .map((o) => o.split('').map((c) => _aDigito[c] ?? c).join())
+      .where((o) => o.length >= 8)
       .where((o) => RegExp(r'^\d+$').hasMatch(o))
       .toList();
   var orden = '';
@@ -103,15 +107,37 @@ String _zonaDestino(String t) {
 // ── Búsqueda de la venta ──────────────────────────────────────────────────────
 
 class CandidataShalom {
-  const CandidataShalom(this.orden, this.puntaje);
+  const CandidataShalom(this.orden, this.puntaje, {this.coincideNombre = false});
   final OrdenAgrupada orden;
 
   /// 0..1 por nombre + agencia, +0.3 si además coincide el teléfono.
   final double puntaje;
 
-  /// Coincidencia suficiente para elegirla sola (la usuaria igual confirma).
-  bool get esProbable => puntaje >= 0.6;
+  /// Al menos una palabra del nombre guardado está en el del destinatario.
+  final bool coincideNombre;
+
+  /// Coincidencia suficiente para marcarla (la usuaria igual confirma).
+  /// Exige el nombre: la misma agencia sola puede ser de otra clienta.
+  bool get esProbable => coincideNombre && puntaje >= 0.5;
 }
+
+/// Venta a elegir sola: la primera si es probable y no hay otra casi igual
+/// de parecida (dos pedidos de la misma clienta, por ejemplo). null = que
+/// elija la usuaria.
+OrdenAgrupada? eleccionAutomatica(List<CandidataShalom> candidatas) {
+  if (candidatas.isEmpty || !candidatas.first.esProbable) return null;
+  if (candidatas.length > 1 &&
+      candidatas[1].puntaje > candidatas.first.puntaje - 0.15) {
+    return null;
+  }
+  return candidatas.first.orden;
+}
+
+/// false si el comprobante trae un destinatario y ninguna palabra del
+/// nombre guardado en [orden] aparece en él: probablemente es de otra persona.
+bool nombreCoincide(ComprobanteShalom c, OrdenAgrupada orden) =>
+    c.destinatario.isEmpty ||
+    _proporcion(_significativas(orden.comprador), _palabras(c.destinatario)) > 0;
 
 /// Todas las [pendientes], de la más a la menos parecida al comprobante.
 List<CandidataShalom> candidatasShalom(
@@ -120,15 +146,17 @@ List<CandidataShalom> candidatasShalom(
 ) {
   final palabrasZona = _palabras(c.zonaDestino);
   final palabrasNombre = _palabras(c.destinatario);
-  final lista = [
-    for (final o in pendientes)
-      CandidataShalom(
-        o,
-        0.5 * _proporcion(_significativas(o.direccion), palabrasZona) +
-            0.5 * _proporcion(_significativas(o.comprador), palabrasNombre) +
-            (_mismoTelefono(c.telefono, o.celular) ? 0.3 : 0),
-      ),
-  ];
+  final lista = <CandidataShalom>[];
+  for (final o in pendientes) {
+    final nombre = _proporcion(_significativas(o.comprador), palabrasNombre);
+    lista.add(CandidataShalom(
+      o,
+      0.5 * _proporcion(_significativas(o.direccion), palabrasZona) +
+          0.5 * nombre +
+          (_mismoTelefono(c.telefono, o.celular) ? 0.3 : 0),
+      coincideNombre: nombre > 0,
+    ));
+  }
   // sort no es estable: a igual puntaje se respeta el orden de entrada.
   final indice = {for (var i = 0; i < pendientes.length; i++) pendientes[i]: i};
   lista.sort((a, b) {
@@ -142,6 +170,7 @@ List<CandidataShalom> candidatasShalom(
 const _vacias = {
   'DE', 'DEL', 'LA', 'LAS', 'LOS', 'EL', 'Y', 'AV', 'AVENIDA', 'JR', 'JIRON',
   'URB', 'CALLE', 'PSJE', 'PASAJE', 'MZ', 'LT', 'TERRESTRE', 'AEREO', 'AGENCIA',
+  'SHALOM', 'SEDE',
 };
 
 Set<String> _palabras(String? s) =>
@@ -205,6 +234,19 @@ String _normalizar(String s) {
 }
 
 String _unirEspacios(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+// ── Clave ─────────────────────────────────────────────────────────────────────
+
+/// La clave de Shalom son siempre 4 números.
+const largoClaveShalom = 4;
+
+/// Validador del campo clave: null si es válida.
+String? validarClaveShalom(String? v) {
+  final c = (v ?? '').trim();
+  if (c.isEmpty) return 'Escribe la clave';
+  if (!RegExp(r'^\d{4}$').hasMatch(c)) return 'La clave son 4 números';
+  return null;
+}
 
 // ── Mensaje para la clienta ───────────────────────────────────────────────────
 

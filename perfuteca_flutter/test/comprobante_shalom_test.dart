@@ -98,6 +98,13 @@ void main() {
       expect(c.destinatario, isEmpty);
     });
 
+    test('orden pegada a la palabra siguiente no suma una letra', () {
+      final c = parsearComprobanteShalom(
+          'NRO. ORDEN: 100000001 CÓDIGO: K7PX\nCON ORDEN: 100000001DICE DECLARAR');
+      expect(c.orden, '100000001');
+      expect(c.ordenConfirmada, isTrue);
+    });
+
     test('sin DNI después del nombre no se traga el resto del texto', () {
       final c = parsearComprobanteShalom(
           'DATOS DEL DESTINATARIO\nNombre: SALAZAR VEGA ANA\n${'X ' * 100}');
@@ -151,6 +158,55 @@ void main() {
       final r = candidatasShalom(parsearComprobanteShalom(''), pendientes);
       expect(r.any((c) => c.esProbable), isFalse);
     });
+  });
+
+  group('reglas de elección', () {
+    test('misma agencia pero otro nombre: no es probable', () {
+      final r = candidatasShalom(parsearComprobanteShalom(_ana), [
+        _orden('V460', 'Carla Mendoza', 'Cañete San Vicente'),
+      ]);
+      expect(r.first.esProbable, isFalse);
+    });
+
+    test('nombre completo aunque la dirección se guardó distinta', () {
+      final r = candidatasShalom(parsearComprobanteShalom(_ana), [
+        _orden('V461', 'Ana Lucía Salazar Vega', 'Agencia Shalom Cañete'),
+      ]);
+      expect(r.first.esProbable, isTrue);
+    });
+
+    test('dos pedidos casi igual de parecidos: no elige sola', () {
+      final r = candidatasShalom(parsearComprobanteShalom(_ana), [
+        _orden('V462', 'Ana Lucía Salazar Vega', 'Cañete San Vicente'),
+        _orden('V463', 'Ana Lucía Salazar Vega', 'Cañete San Vicente'),
+      ]);
+      expect(eleccionAutomatica(r), isNull);
+    });
+
+    test('una clara ganadora: la elige sola', () {
+      final r = candidatasShalom(parsearComprobanteShalom(_ana), [
+        _orden('V464', 'Carmen Ruiz', 'Chorrillos'),
+        _orden('V465', 'Ana Lucía Salazar Vega', 'Cañete San Vicente'),
+      ]);
+      expect(eleccionAutomatica(r)?.idCompra, 'V465');
+    });
+
+    test('nombreCoincide detecta comprobante de otra persona', () {
+      final c = parsearComprobanteShalom(_ana);
+      expect(nombreCoincide(c, _orden('V1', 'Ana', 'X')), isTrue);
+      expect(nombreCoincide(c, _orden('V2', 'Rocío Torres', 'X')), isFalse);
+      // Sin destinatario leído no hay con qué comparar: no se alarma.
+      expect(nombreCoincide(parsearComprobanteShalom(''), _orden('V3', 'Rocío', 'X')),
+          isTrue);
+    });
+  });
+
+  test('clave: exactamente 4 números', () {
+    expect(validarClaveShalom('0482'), isNull);
+    expect(validarClaveShalom(' 4821 '), isNull);
+    expect(validarClaveShalom(''), isNotNull);
+    expect(validarClaveShalom('482'), isNotNull);
+    expect(validarClaveShalom('48A1'), isNotNull);
   });
 
   group('mensajeShalom', () {

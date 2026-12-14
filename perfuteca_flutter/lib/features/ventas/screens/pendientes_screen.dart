@@ -394,6 +394,49 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
     });
   }
 
+  /// Pedido Shalom sin comprobante: antes de marcarlo entregado pregunta si
+  /// falta escanearlo — una vez entregado ya no aparece para escanear
+  /// (el escáner solo busca entre pendientes).
+  Future<void> _marcarEntregado() async {
+    final orden = widget.orden;
+    final esShalom = GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.shalom;
+    if (!esShalom || orden.tieneDatosShalom) {
+      _cambiarEstado('Entregado');
+      return;
+    }
+    final eleccion = await showDialog<_EleccionEntrega>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Escaneaste el comprobante?'),
+        content: Text(
+          '#${orden.idCompra} ${orden.comprador ?? ''} va por Shalom y aún no '
+          'tiene comprobante. Después de marcarlo entregado ya no aparecerá '
+          'para escanearlo.'.replaceAll('  ', ' '),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _EleccionEntrega.entregar),
+            child: const Text('Marcar entregado igual'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, _EleccionEntrega.comprobante),
+            icon: const Icon(Icons.document_scanner_outlined, size: 18),
+            label: const Text('Agregar comprobante'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    switch (eleccion) {
+      case _EleccionEntrega.entregar:
+        _cambiarEstado('Entregado');
+      case _EleccionEntrega.comprobante:
+        await mostrarEnvioShalom(context, orden: orden);
+      case null:
+        break; // cerró el diálogo: no hace nada
+    }
+  }
+
   Future<void> _enviarComunidad() async {
     final orden = widget.orden;
     const sep = '────────────────────';
@@ -703,7 +746,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                     Expanded(
                       flex: 2,
                       child: FilledButton.icon(
-                        onPressed: () => _cambiarEstado('Entregado'),
+                        onPressed: _marcarEntregado,
                         style: FilledButton.styleFrom(
                           backgroundColor: AppColors.success,
                           padding: const EdgeInsets.symmetric(
@@ -724,6 +767,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
     );
   }
 }
+
+enum _EleccionEntrega { entregar, comprobante }
 
 // ── Chip de info ──────────────────────────────────────────────────────────────
 

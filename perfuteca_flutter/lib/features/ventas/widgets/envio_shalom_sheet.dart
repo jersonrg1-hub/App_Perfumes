@@ -112,11 +112,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       if (leido.codigo.isNotEmpty) _codigo.text = leido.codigo;
       if (widget.orden == null) {
         _candidatas = candidatasShalom(leido, _pendientesShalom);
-        final primera = _candidatas!.firstOrNull;
-        _elegida = primera != null && primera.esProbable ? primera.orden : null;
+        _elegida = eleccionAutomatica(_candidatas!);
       } else {
-        _noCoincide = leido.destinatario.isNotEmpty &&
-            !candidatasShalom(leido, [widget.orden!]).first.esProbable;
+        // Solo por nombre: si la agencia se guardó distinta no es motivo de alarma.
+        _noCoincide = !nombreCoincide(leido, widget.orden!);
       }
     });
     if (leido == null || (leido.orden.isEmpty && leido.codigo.isEmpty)) {
@@ -129,7 +128,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     final orden = _elegida!;
     final nroOrden = _nroOrden.text.trim();
     final codigo = _codigo.text.trim().toUpperCase();
-    final clave = _clave.text.trim().toUpperCase();
+    final clave = _clave.text.trim();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _guardando = true);
@@ -179,6 +178,14 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
           ? 'Datos de #${orden.idCompra} guardados · mensaje copiado'
           : 'Datos Shalom de #${orden.idCompra} guardados'),
     ));
+  }
+
+  /// El pedido elegido ya tiene otro Nro. de orden guardado (¿segundo envío
+  /// o comprobante equivocado?).
+  bool get _reemplazaOtro {
+    final guardado = _elegida?.shalomOrden?.trim() ?? '';
+    final nuevo = _nroOrden.text.trim();
+    return guardado.isNotEmpty && nuevo.isNotEmpty && guardado != nuevo;
   }
 
   void _aviso(String texto, {bool error = false}) {
@@ -287,8 +294,24 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               ],
 
               // ── Datos ────────────────────────────────────────
+              if (_reemplazaOtro) ...[
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningSurface,
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                  ),
+                  child: Text(
+                    'Este pedido ya tenía el comprobante N° ${_elegida!.shalomOrden}. '
+                    'Si guardas, se reemplaza.',
+                    style: AppTextStyles.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
               TextFormField(
                 controller: _nroOrden,
+                onChanged: (_) => setState(() {}),
                 enabled: !ocupado,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -323,16 +346,19 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
               TextFormField(
                 controller: _clave,
                 enabled: !ocupado,
-                textCapitalization: TextCapitalization.characters,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(largoClaveShalom),
+                ],
                 textInputAction: TextInputAction.done,
                 style: AppTextStyles.priceLg.copyWith(letterSpacing: 4),
                 decoration: const InputDecoration(
-                  labelText: 'Clave',
+                  labelText: 'Clave (4 números)',
                   prefixIcon: Icon(Icons.key_rounded),
                   helperText: 'La clave secreta para recoger: no sale en el comprobante',
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Escribe la clave' : null,
+                validator: validarClaveShalom,
               ),
               const SizedBox(height: AppSpacing.xl),
 
@@ -429,7 +455,8 @@ class _SelectorVenta extends StatelessWidget {
             value: c.orden.idCompra,
             child: Text(
               '${c.esProbable ? '✓ ' : ''}#${c.orden.idCompra} · '
-              '${c.orden.comprador ?? '—'} · ${c.orden.direccion ?? ''}',
+              '${c.orden.comprador ?? '—'} · ${c.orden.direccion ?? ''}'
+              '${c.orden.tieneDatosShalom ? ' · ya tiene comprobante' : ''}',
               overflow: TextOverflow.ellipsis,
             ),
           ),

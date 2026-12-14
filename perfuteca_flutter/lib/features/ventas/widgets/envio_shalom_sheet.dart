@@ -58,6 +58,7 @@ Future<void> mostrarEnvioShalom(
     backgroundColor: r.aviso ? AppColors.warning : null,
     // Más tiempo en modo escaneo: al volver de WhatsApp aún se ve la acción.
     duration: Duration(seconds: escaneo ? 8 : 4),
+    persist: false,
     action: escaneo
         ? SnackBarAction(
             label: 'Escanear otro',
@@ -315,6 +316,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(mensaje),
       duration: const Duration(seconds: 6),
+      persist: false,
       action: textoOcr.trim().isEmpty
           ? null
           : SnackBarAction(

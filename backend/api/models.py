@@ -283,6 +283,9 @@ class ShalomEnvioUpdate(BaseModel):
     filas_sheet: list[FilaSheet] = Field(
         ..., min_length=1, description="Filas fila_sheet de todos los items de la orden"
     )
+    permitir_repetida: bool = Field(
+        False, description="Guardar aunque el Nro. de orden ya esté en otra venta"
+    )
 
     @field_validator("orden", "codigo", "clave")
     @classmethod

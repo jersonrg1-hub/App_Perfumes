@@ -23,19 +23,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 // ── OCR ───────────────────────────────────────────────────────────────────────
 
 /// Lee el texto de la foto y extrae orden, código, destinatario y destino.
-/// Si falta la orden o el código y la foto es chica, vuelve a leer una copia
-/// ampliada ([_fotoAmpliada]) y completa lo que falte.
+/// Si la foto es chica (siempre, con el escáner), la lee también ampliada
+/// ([_fotoAmpliada]) y junta las dos lecturas ([combinarPasadas]): lo que
+/// las dos leen igual queda confirmado. En 113 vouchers reales, con una
+/// sola pasada casi ninguna orden salía confirmada.
 Future<ComprobanteShalom> leerComprobanteShalom(String rutaFoto) async {
   final lector = TextRecognizer(script: TextRecognitionScript.latin);
   try {
     var c = await _leer(lector, rutaFoto);
-    if (c.orden.isEmpty || c.codigo.isEmpty) {
-      try {
-        final ampliada = await _fotoAmpliada(rutaFoto);
-        if (ampliada != null) c = c.completarCon(await _leer(lector, ampliada));
-      } catch (_) {
-        // Segundo intento best-effort: queda lo de la primera lectura.
-      }
+    try {
+      final ampliada = await _fotoAmpliada(rutaFoto);
+      if (ampliada != null) c = combinarPasadas(c, await _leer(lector, ampliada));
+    } catch (_) {
+      // Segunda pasada best-effort: queda lo de la primera lectura.
     }
     return c;
   } finally {
@@ -219,6 +219,39 @@ class ClaveShalomStore {
 final claveShalomStoreProvider =
     Provider<ClaveShalomStore>((ref) => ClaveShalomStore());
 
+/// La orden Shalom más alta guardada y el día en que se guardó: referencia
+/// para [ordenFueraDeRango]. En SharedPreferences, como la clave.
+class UltimaOrdenShalomStore {
+  static const _kOrden = 'shalom_ultima_orden';
+  static const _kFecha = 'shalom_ultima_orden_fecha';
+
+  Future<({String orden, DateTime fecha})?> leer() async {
+    final p = await SharedPreferences.getInstance();
+    final o = p.getString(_kOrden);
+    final f = DateTime.tryParse(p.getString(_kFecha) ?? '');
+    return o == null || f == null ? null : (orden: o, fecha: f);
+  }
+
+  /// Solo si [orden] es más alta que la guardada: reenviar o guardar un
+  /// voucher viejo no baja la referencia.
+  Future<void> recordar(String orden, {DateTime? hoy}) async {
+    final n = int.tryParse(orden);
+    if (n == null || orden.length != 9) return;
+    final p = await SharedPreferences.getInstance();
+    final actual = int.tryParse(p.getString(_kOrden) ?? '');
+    if (actual != null && n <= actual) return;
+    final d = hoy ?? DateTime.now();
+    await p.setString(_kOrden, orden);
+    await p.setString(
+        _kFecha,
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}');
+  }
+}
+
+final ultimaOrdenShalomStoreProvider =
+    Provider<UltimaOrdenShalomStore>((ref) => UltimaOrdenShalomStore());
+
 // ── Guardar y enviar ──────────────────────────────────────────────────────────
 
 class EnvioShalomNotifier extends Notifier<void> {
@@ -259,6 +292,12 @@ class EnvioShalomNotifier extends Notifier<void> {
       } catch (_) {
         // Solo sirve para sugerir: nunca debe impedir guardar.
       }
+    }
+
+    try {
+      await ref.read(ultimaOrdenShalomStoreProvider).recordar(nroOrden);
+    } catch (_) {
+      // Solo sirve para avisar: nunca debe impedir guardar.
     }
 
     final store = ref.read(comprobantesShalomStoreProvider);

@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:perfuteca/core/utils/comprobante_shalom.dart';
@@ -27,6 +28,31 @@ Future<ComprobanteShalom> leerComprobanteShalom(String rutaFoto) async {
     return parsearComprobanteShalom(r.text);
   } finally {
     await lector.close();
+  }
+}
+
+// ── Escáner de documentos ─────────────────────────────────────────────────────
+
+/// Abre el escáner de documentos de Google (ML Kit, vía Google Play): detecta
+/// los bordes del voucher, lo recorta, endereza y limpia. Ruta del JPEG, o
+/// null si la usuaria cancela. Lanza si el escáner no está disponible.
+Future<String?> escanearDocumentoShalom() async {
+  final escaner = DocumentScanner(
+    options: DocumentScannerOptions(
+      mode: ScannerMode.full, // con limpieza de sombras/manchas y filtros
+      pageLimit: 1,
+      isGalleryImport: true,
+    ),
+  );
+  try {
+    final r = await escaner.scanDocument();
+    final imagenes = r.images;
+    return imagenes == null || imagenes.isEmpty ? null : imagenes.first;
+  } on PlatformException catch (e) {
+    if (e.message?.toLowerCase().contains('cancel') ?? false) return null;
+    rethrow;
+  } finally {
+    await escaner.close();
   }
 }
 

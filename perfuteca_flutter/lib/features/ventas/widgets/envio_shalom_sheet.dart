@@ -141,7 +141,19 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   bool get _puedeMarcarEntregada =>
       _elegida?.estado?.trim().toLowerCase() == 'pendiente';
 
-  Future<void> _escanear(ImageSource fuente) async {
+  /// Escáner de documentos: recorta y deja nítido el voucher (mejor OCR).
+  Future<void> _escanearDocumento() async {
+    final String? ruta;
+    try {
+      ruta = await escanearDocumentoShalom();
+    } catch (_) {
+      _aviso('No se pudo abrir el escáner. Usa "Cámara" o "Galería".');
+      return;
+    }
+    if (ruta != null) await _leerFoto(ruta);
+  }
+
+  Future<void> _tomarFoto(ImageSource fuente) async {
     final XFile? foto;
     try {
       foto = await ImagePicker().pickImage(
@@ -153,15 +165,20 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       _aviso('No se pudo abrir la ${fuente == ImageSource.camera ? 'cámara' : 'galería'}');
       return;
     }
-    if (foto == null || !mounted) return;
+    if (foto != null) await _leerFoto(foto.path);
+  }
+
+  /// Lee la foto [ruta] y aplica lo leído al formulario.
+  Future<void> _leerFoto(String ruta) async {
+    if (!mounted) return;
     setState(() {
-      _fotoNueva = foto!.path;
+      _fotoNueva = ruta;
       _leyendo = true;
     });
 
     ComprobanteShalom? leido;
     try {
-      leido = await leerComprobanteShalom(foto.path);
+      leido = await leerComprobanteShalom(ruta);
     } catch (_) {
       leido = null;
     }
@@ -322,19 +339,25 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                 _Miniatura(ruta: foto),
                 const SizedBox(height: AppSpacing.sm),
               ],
+              FilledButton.tonalIcon(
+                onPressed: ocupado ? null : _escanearDocumento,
+                icon: const Icon(Icons.document_scanner_outlined, size: 18),
+                label: Text(foto == null ? 'Escanear voucher' : 'Escanear otro voucher'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
               Row(
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: ocupado ? null : () => _escanear(ImageSource.camera),
+                      onPressed: ocupado ? null : () => _tomarFoto(ImageSource.camera),
                       icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                      label: Text(foto == null ? 'Tomar foto' : 'Otra foto'),
+                      label: const Text('Cámara'),
                     ),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: ocupado ? null : () => _escanear(ImageSource.gallery),
+                      onPressed: ocupado ? null : () => _tomarFoto(ImageSource.gallery),
                       icon: const Icon(Icons.photo_library_outlined, size: 18),
                       label: const Text('Galería'),
                     ),

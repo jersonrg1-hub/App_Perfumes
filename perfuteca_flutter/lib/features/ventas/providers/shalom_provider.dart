@@ -18,6 +18,7 @@ import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // ── OCR ───────────────────────────────────────────────────────────────────────
 
@@ -101,23 +102,26 @@ Future<ComprobanteShalom> _leer(TextRecognizer lector, String ruta) async {
 
 // ── Escáner de documentos ─────────────────────────────────────────────────────
 
+/// Máximo de vouchers en una tanda.
+const maxVouchersTanda = 10;
+
 /// Abre el escáner de documentos de Google (ML Kit, vía Google Play): detecta
-/// los bordes del voucher, lo recorta, endereza y limpia. Ruta del JPEG, o
-/// null si la usuaria cancela. Lanza si el escáner no está disponible.
-Future<String?> escanearDocumentoShalom() async {
+/// los bordes del voucher, lo recorta, endereza y limpia. Rutas de los JPEG
+/// (hasta [maxPaginas]); vacía si la usuaria cancela. Lanza si el escáner no
+/// está disponible.
+Future<List<String>> escanearDocumentoShalom({int maxPaginas = 1}) async {
   final escaner = DocumentScanner(
     options: DocumentScannerOptions(
       mode: ScannerMode.full, // con limpieza de sombras/manchas y filtros
-      pageLimit: 1,
+      pageLimit: maxPaginas,
       isGalleryImport: true,
     ),
   );
   try {
     final r = await escaner.scanDocument();
-    final imagenes = r.images;
-    return imagenes == null || imagenes.isEmpty ? null : imagenes.first;
+    return r.images ?? const [];
   } on PlatformException catch (e) {
-    if (e.message?.toLowerCase().contains('cancel') ?? false) return null;
+    if (e.message?.toLowerCase().contains('cancel') ?? false) return const [];
     rethrow;
   } finally {
     await escaner.close();
@@ -183,6 +187,38 @@ final fotoComprobanteProvider =
   return ref.read(comprobantesShalomStoreProvider).ruta(idCompra);
 });
 
+// ── Clave del día ─────────────────────────────────────────────────────────────
+
+/// Última clave usada y su día, en el celular, para sugerir la de hoy
+/// ([claveSugerida]).
+class ClaveShalomStore {
+  static const _kClave = 'shalom_ultima_clave';
+  static const _kFecha = 'shalom_ultima_clave_fecha';
+
+  Future<String> sugerida({DateTime? hoy}) async {
+    final p = await SharedPreferences.getInstance();
+    final f = p.getString(_kFecha);
+    return claveSugerida(
+      hoy: hoy ?? DateTime.now(),
+      ultimaClave: p.getString(_kClave),
+      ultimaFecha: f == null ? null : DateTime.tryParse(f),
+    );
+  }
+
+  Future<void> recordar(String clave, {DateTime? hoy}) async {
+    final d = hoy ?? DateTime.now();
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kClave, clave);
+    await p.setString(
+        _kFecha,
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}');
+  }
+}
+
+final claveShalomStoreProvider =
+    Provider<ClaveShalomStore>((ref) => ClaveShalomStore());
+
 // ── Guardar y enviar ──────────────────────────────────────────────────────────
 
 class EnvioShalomNotifier extends Notifier<void> {
@@ -198,6 +234,7 @@ class EnvioShalomNotifier extends Notifier<void> {
     required String codigo,
     required String clave,
     String? fotoNueva,
+    bool permitirRepetida = false,
   }) async {
     final sinCambios = orden.shalomOrden == nroOrden &&
         orden.shalomCodigo == codigo &&
@@ -209,9 +246,19 @@ class EnvioShalomNotifier extends Notifier<void> {
             orden: nroOrden,
             codigo: codigo,
             clave: clave,
+            permitirRepetida: permitirRepetida,
           );
       ref.invalidate(pendientesProvider);
       ref.invalidate(historialProvider);
+    }
+    // Solo una clave nueva cuenta como "la de hoy": reenviar desde el
+    // historial un envío de otro día no debe cambiar la sugerencia.
+    if (orden.shalomClave?.trim() != clave) {
+      try {
+        await ref.read(claveShalomStoreProvider).recordar(clave);
+      } catch (_) {
+        // Solo sirve para sugerir: nunca debe impedir guardar.
+      }
     }
 
     final store = ref.read(comprobantesShalomStoreProvider);

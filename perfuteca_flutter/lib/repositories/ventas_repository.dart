@@ -209,6 +209,7 @@ class VentasRepository {
     required String orden,
     required String codigo,
     required String clave,
+    bool permitirRepetida = false,
   }) async {
     try {
       await _dio.put<dynamic>(
@@ -218,9 +219,20 @@ class VentasRepository {
           'orden': orden,
           'codigo': codigo,
           'clave': clave,
+          'permitir_repetida': permitirRepetida,
         },
       );
     } on DioException catch (e) {
+      final data = e.response?.data;
+      final detail = data is Map ? data['detail'] : null;
+      if (e.response?.statusCode == 409 &&
+          detail is Map &&
+          detail['codigo'] == 'orden_repetida') {
+        throw OrdenShalomRepetidaException(
+          idVenta: '${detail['id_venta'] ?? ''}',
+          comprador: '${detail['comprador'] ?? ''}',
+        );
+      }
       throw mapDioError(e);
     }
   }

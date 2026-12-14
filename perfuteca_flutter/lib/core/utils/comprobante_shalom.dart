@@ -434,6 +434,28 @@ LecturaAplicada aplicarLectura({
   );
 }
 
+// ── Nro. de orden ─────────────────────────────────────────────────────────────
+
+/// Validador del campo Nro. de orden: null si es válido. Siempre 9 dígitos
+/// ([_largoOrden]).
+String? validarOrdenShalom(String? v) {
+  final o = (v ?? '').trim();
+  if (o.isEmpty) return 'Falta el Nro. de orden';
+  if (!RegExp(r'^\d{9}$').hasMatch(o)) return 'El Nro. de orden son 9 números';
+  return null;
+}
+
+/// Agencia leída del comprobante para mostrarla junto a la venta: primera
+/// línea no vacía de [ComprobanteShalom.zonaDestino], sin "DESTINO:".
+String agenciaDeZona(String zona) {
+  for (final l in zona.split('\n')) {
+    final t = _unirEspacios(
+        l.replaceFirst(RegExp(r'^\s*DEST[I1L]N[O0]\s*[:;.]?\s*'), ''));
+    if (t.isNotEmpty) return t.length > 40 ? t.substring(0, 40) : t;
+  }
+  return '';
+}
+
 // ── Código ────────────────────────────────────────────────────────────────────
 
 /// El código del comprobante son siempre 4 letras y/o números.
@@ -460,6 +482,35 @@ String? validarClaveShalom(String? v) {
   return null;
 }
 
+/// Clave fija que la usuaria alterna con la del mes.
+const claveFijaShalom = '0240';
+
+/// "Mes y su doble": diciembre → 1224, enero → 0102.
+String claveDelMes(int mes) =>
+    mes.toString().padLeft(2, '0') + (mes * 2).toString().padLeft(2, '0');
+
+/// Clave a sugerir hoy. Shalom no deja repetir la clave dos días seguidos y
+/// todos los paquetes del día llevan la misma: hoy repite la de hoy; ayer
+/// 0240 → la del mes; ayer otra → 0240; sin dato o más atrás → 0240.
+String claveSugerida({
+  required DateTime hoy,
+  String? ultimaClave,
+  DateTime? ultimaFecha,
+}) {
+  if (ultimaClave == null || ultimaClave.isEmpty || ultimaFecha == null) {
+    return claveFijaShalom;
+  }
+  // En UTC para que la diferencia sean días exactos.
+  final d = DateTime.utc(hoy.year, hoy.month, hoy.day);
+  final u = DateTime.utc(ultimaFecha.year, ultimaFecha.month, ultimaFecha.day);
+  final dias = d.difference(u).inDays;
+  if (dias == 0) return ultimaClave;
+  if (dias == 1) {
+    return ultimaClave == claveFijaShalom ? claveDelMes(hoy.month) : claveFijaShalom;
+  }
+  return claveFijaShalom;
+}
+
 // ── Mensaje para la clienta ───────────────────────────────────────────────────
 
 /// Texto que acompaña la foto del comprobante por WhatsApp. La agencia es la
@@ -480,4 +531,31 @@ String mensajeShalom({
     '🔑 Clave: $clave',
     '¡Gracias por tu compra! 💜',
   ].join('\n');
+}
+
+// ── Tanda de vouchers ─────────────────────────────────────────────────────────
+
+/// Varios vouchers escaneados juntos: se guardan uno tras otro reabriendo
+/// el sheet. [fotos] empieza por la actual. [guardadas]: idCompra ya
+/// guardados en la tanda, que no se vuelven a sugerir.
+class TandaShalom {
+  const TandaShalom._(this.fotos, this.numero, this.total, this.guardadas);
+
+  /// null si hay menos de 2 fotos (no es tanda).
+  static TandaShalom? desde(List<String> fotos) =>
+      fotos.length < 2 ? null : TandaShalom._(fotos, 1, fotos.length, const {});
+
+  final List<String> fotos;
+  final int numero;
+  final int total;
+  final Set<String> guardadas;
+
+  String get actual => fotos.first;
+
+  /// La tanda sin la foto actual (null si era la última). [guardada]: la
+  /// venta que se guardó con ella, si se guardó.
+  TandaShalom? siguiente({String? guardada}) => fotos.length < 2
+      ? null
+      : TandaShalom._(fotos.sublist(1), numero + 1, total,
+          {...guardadas, if (guardada != null) guardada});
 }

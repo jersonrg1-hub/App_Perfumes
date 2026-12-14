@@ -18,14 +18,17 @@ import 'package:perfuteca/theme/app_text_styles.dart';
 /// elegida (botón de la tarjeta); sin [orden] se escanea primero y la venta
 /// se busca entre las pendientes de Shalom por nombre y agencia. Si la venta
 /// está pendiente se puede marcar entregada al guardar (con "Deshacer"); si
-/// no, en modo escaneo se ofrece "Escanear otro".
+/// no, en modo escaneo se ofrece "Escanear otro". Con varios vouchers
+/// escaneados juntos ([tanda]) el sheet se reabre con el siguiente.
 Future<void> mostrarEnvioShalom(
   BuildContext context, {
   OrdenAgrupada? orden,
+  TandaShalom? tanda,
 }) async {
   // Capturados antes: la tarjeta que abrió el sheet puede desmontarse.
   final messenger = ScaffoldMessenger.of(context);
   final container = ProviderScope.containerOf(context, listen: false);
+  final navigator = Navigator.of(context);
   final r = await showModalBottomSheet<_ResultadoEnvio>(
     context: context,
     isScrollControlled: true,
@@ -36,47 +39,67 @@ Future<void> mostrarEnvioShalom(
         top: Radius.circular(AppSpacing.radiusLg),
       ),
     ),
-    builder: (_) => EnvioShalomSheet(orden: orden),
+    builder: (_) => EnvioShalomSheet(orden: orden, tanda: tanda),
   );
   if (r == null) return;
 
-  final entregar = r.entregar;
-  if (entregar != null) {
-    cambiarEstadoConDeshacer(
-      container: container,
-      messenger: messenger,
-      orden: entregar,
-      nuevoEstado: 'Entregado',
-      texto: '${r.texto} · entregada',
-    );
-    return;
+  final texto = r.texto;
+  if (texto != null) {
+    final entregar = r.entregar;
+    if (entregar != null) {
+      cambiarEstadoConDeshacer(
+        container: container,
+        messenger: messenger,
+        orden: entregar,
+        nuevoEstado: 'Entregado',
+        texto: '$texto · entregada',
+      );
+    } else {
+      // "Escanear otro" solo al terminar: en tanda el siguiente se abre solo.
+      final escaneo = orden == null && r.siguiente == null;
+      messenger.showSnackBar(SnackBar(
+        content: Text(texto),
+        backgroundColor: r.aviso ? AppColors.warning : null,
+        // Más tiempo en modo escaneo: al volver de WhatsApp aún se ve la acción.
+        duration: Duration(seconds: escaneo ? 8 : 4),
+        persist: false,
+        action: escaneo
+            ? SnackBarAction(
+                label: 'Escanear otro',
+                onPressed: () {
+                  if (context.mounted) mostrarEnvioShalom(context);
+                },
+              )
+            : null,
+      ));
+    }
   }
 
-  final escaneo = orden == null;
-  messenger.showSnackBar(SnackBar(
-    content: Text(r.texto),
-    backgroundColor: r.aviso ? AppColors.warning : null,
-    // Más tiempo en modo escaneo: al volver de WhatsApp aún se ve la acción.
-    duration: Duration(seconds: escaneo ? 8 : 4),
-    persist: false,
-    action: escaneo
-        ? SnackBarAction(
-            label: 'Escanear otro',
-            onPressed: () {
-              if (context.mounted) mostrarEnvioShalom(context);
-            },
-          )
-        : null,
-  ));
+  // Con el context del Navigator, no el del botón: al marcar entregada la
+  // última pendiente Shalom el botón "Escanear" desaparece y la tanda se
+  // cortaría.
+  final siguiente = r.siguiente;
+  if (siguiente != null && navigator.mounted) {
+    await mostrarEnvioShalom(navigator.context, tanda: siguiente);
+  }
 }
 
-/// Lo que devuelve el sheet al cerrarse tras guardar (null = cerrado sin
-/// guardar). [entregar]: la venta a marcar entregada, si se pidió.
-typedef _ResultadoEnvio = ({String texto, bool aviso, OrdenAgrupada? entregar});
+/// Lo que devuelve el sheet al cerrarse (null = cerrado sin guardar: termina
+/// la tanda). [texto] null = se saltó el voucher. [entregar]: la venta a
+/// marcar entregada, si se pidió. [siguiente]: lo que queda de la tanda.
+typedef _ResultadoEnvio = ({
+  String? texto,
+  bool aviso,
+  OrdenAgrupada? entregar,
+  TandaShalom? siguiente,
+});
 
 class EnvioShalomSheet extends ConsumerStatefulWidget {
-  const EnvioShalomSheet({super.key, this.orden});
+  const EnvioShalomSheet({super.key, this.orden, this.tanda});
   final OrdenAgrupada? orden;
+
+  /// Vouchers escaneados juntos; el primero es el de este sheet.
+  final TandaShalom? tanda;
 
   @override
   ConsumerState<EnvioShalomSheet> createState() => _EnvioShalomSheetState();
@@ -108,10 +131,23 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   /// existe recién al despachar, que es cuando ella la marca entregada.
   bool _marcarEntregada = true;
 
+  /// Tanda en curso (la recibida, o la que empieza al escanear varios).
+  TandaShalom? _tanda;
+
   @override
   void initState() {
     super.initState();
     _elegida = widget.orden;
+    _tanda = widget.tanda;
+    final t = _tanda;
+    if (t != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _leerFoto(t.actual));
+    }
+    if ((widget.orden?.shalomClave ?? '').trim().isEmpty) {
+      ref.read(claveShalomStoreProvider).sugerida().then((c) {
+        if (mounted && _clave.text.isEmpty) setState(() => _clave.text = c);
+      }, onError: (_) {});
+    }
   }
 
   @override
@@ -123,8 +159,14 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     super.dispose();
   }
 
-  List<OrdenAgrupada> _pendientesShalom(AsyncValue<OrdenesPorEnvio> v) =>
-      v.valueOrNull?.de(GrupoEnvio.shalom) ?? const [];
+  /// Pendientes Shalom, sin las ya guardadas en esta tanda.
+  List<OrdenAgrupada> _pendientesShalom(AsyncValue<OrdenesPorEnvio> v) {
+    final todas = v.valueOrNull?.de(GrupoEnvio.shalom) ?? const <OrdenAgrupada>[];
+    final fuera = _tanda?.guardadas ?? const <String>{};
+    return fuera.isEmpty
+        ? todas
+        : todas.where((o) => !fuera.contains(o.idCompra)).toList();
+  }
 
   /// La venta elegida con los datos más recientes: si Pendientes se recargó
   /// con el sheet abierto, la instancia guardada puede estar desactualizada.
@@ -143,30 +185,53 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       _elegida?.estado?.trim().toLowerCase() == 'pendiente';
 
   /// Escáner de documentos: recorta y deja nítido el voucher (mejor OCR).
+  /// Varios vouchers a la vez: solo en modo escaneo y fuera de una tanda
+  /// (dentro de una, otra foto reemplaza la del voucher actual).
+  bool get _admiteVarios => widget.orden == null && _tanda == null;
+
   Future<void> _escanearDocumento() async {
-    final String? ruta;
+    final List<String> rutas;
     try {
-      ruta = await escanearDocumentoShalom();
+      rutas = await escanearDocumentoShalom(
+          maxPaginas: _admiteVarios ? maxVouchersTanda : 1);
     } catch (_) {
       _aviso('No se pudo abrir el escáner. Usa "Cámara" o "Galería".');
       return;
     }
-    if (ruta != null) await _leerFoto(ruta);
+    await _empezar(rutas);
+  }
+
+  /// Una foto: se lee aquí. Varias: empieza una tanda con la primera.
+  Future<void> _empezar(List<String> rutas) async {
+    if (rutas.isEmpty || !mounted) return;
+    final t = TandaShalom.desde(rutas);
+    if (t != null) setState(() => _tanda = t);
+    await _leerFoto(rutas.first);
   }
 
   Future<void> _tomarFoto(ImageSource fuente) async {
-    final XFile? foto;
+    final List<String> rutas;
     try {
-      foto = await ImagePicker().pickImage(
-        source: fuente,
-        maxWidth: 2000, // de sobra para leer el texto, sin fotos de 10 MB
-        imageQuality: 85,
-      );
+      if (fuente == ImageSource.gallery && _admiteVarios) {
+        final fotos = await ImagePicker().pickMultiImage(
+          maxWidth: 2000,
+          imageQuality: 85,
+          limit: maxVouchersTanda,
+        );
+        rutas = [for (final f in fotos.take(maxVouchersTanda)) f.path];
+      } else {
+        final foto = await ImagePicker().pickImage(
+          source: fuente,
+          maxWidth: 2000, // de sobra para leer el texto, sin fotos de 10 MB
+          imageQuality: 85,
+        );
+        rutas = [if (foto != null) foto.path];
+      }
     } catch (_) {
       _aviso('No se pudo abrir la ${fuente == ImageSource.camera ? 'cámara' : 'galería'}');
       return;
     }
-    if (foto != null) await _leerFoto(foto.path);
+    await _empezar(rutas);
   }
 
   /// Lee la foto [ruta] y aplica lo leído al formulario.
@@ -225,7 +290,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     }
   }
 
-  Future<void> _guardar({required bool enviar}) async {
+  Future<void> _guardar({required bool enviar, bool permitirRepetida = false}) async {
     if (!_formKey.currentState!.validate()) return;
     final orden = _elegidaActual!;
     final nroOrden = _nroOrden.text.trim();
@@ -243,14 +308,25 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
             codigo: codigo,
             clave: clave,
             fotoNueva: _fotoNueva,
+            permitirRepetida: permitirRepetida,
           );
     } catch (e) {
       if (!mounted) return;
       setState(() => _guardando = false);
+      if (e is OrdenShalomRepetidaException) {
+        if (await _confirmarRepetida(nroOrden, e) && mounted) {
+          await _guardar(enviar: enviar, permitirRepetida: true);
+        }
+        return;
+      }
       _aviso(_mensajeError(e), error: true);
       return;
     }
     if (!mounted) return;
+
+    final tanda = _tanda;
+    final prefijo = tanda == null ? '' : '${tanda.numero}/${tanda.total} · ';
+    final siguiente = tanda?.siguiente(guardada: orden.idCompra);
 
     if (enviar) {
       try {
@@ -266,10 +342,11 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       } catch (_) {
         if (!mounted) return;
         navigator.pop<_ResultadoEnvio>((
-          texto: 'Datos guardados, pero no se pudo abrir Compartir. '
+          texto: '${prefijo}Datos guardados, pero no se pudo abrir Compartir. '
               'El mensaje quedó copiado.',
           aviso: true,
           entregar: entregar,
+          siguiente: siguiente,
         ));
         return;
       }
@@ -277,11 +354,37 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     if (!mounted) return;
     navigator.pop<_ResultadoEnvio>((
       texto: enviar
-          ? 'Datos de #${orden.idCompra} guardados · mensaje copiado'
-          : 'Datos Shalom de #${orden.idCompra} guardados',
+          ? '${prefijo}Datos de #${orden.idCompra} guardados · mensaje copiado'
+          : '${prefijo}Datos Shalom de #${orden.idCompra} guardados',
       aviso: false,
       entregar: entregar,
+      siguiente: siguiente,
     ));
+  }
+
+  Future<bool> _confirmarRepetida(
+      String nroOrden, OrdenShalomRepetidaException e) async {
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nro. de orden repetido'),
+        content: Text(
+          'El Nro. $nroOrden ya está en la venta #${e.idVenta}'
+          '${e.comprador.isEmpty ? '' : ' (${e.comprador})'}. ¿Guardar igual?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Guardar igual'),
+          ),
+        ],
+      ),
+    );
+    return r ?? false;
   }
 
   String _mensajeError(Object e) {
@@ -291,6 +394,26 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
     }
     if (e is NetworkException) return e.message;
     return 'No se pudieron guardar los datos. Intenta de nuevo.';
+  }
+
+  /// "En el comprobante: NOMBRE · AGENCIA", para comparar con la venta
+  /// elegida. null si la lectura no trajo destinatario.
+  String? get _textoLeido {
+    final l = _leido;
+    if (l == null || l.destinatario.isEmpty) return null;
+    final agencia = agenciaDeZona(l.zonaDestino);
+    return 'En el comprobante: ${l.destinatario}'
+        '${agencia.isEmpty ? '' : ' · $agencia'}';
+  }
+
+  /// La orden no tiene 9 dígitos, o vino del OCR sin confirmarse (no
+  /// apareció igual dos veces en el comprobante).
+  bool get _ordenDudosa {
+    final o = _nroOrden.text.trim();
+    if (o.isEmpty || o == _elegida?.shalomOrden?.trim()) return false;
+    if (o.length != 9) return true;
+    final l = _leido;
+    return l != null && l.orden == o && !l.ordenConfirmada;
   }
 
   /// El pedido elegido ya tiene otro Nro. de orden guardado (¿segundo envío
@@ -374,7 +497,12 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Comprobante Shalom', style: AppTextStyles.heading2),
+              Text(
+                _tanda == null
+                    ? 'Comprobante Shalom'
+                    : 'Comprobante Shalom · ${_tanda!.numero} de ${_tanda!.total}',
+                style: AppTextStyles.heading2,
+              ),
               if (widget.orden != null) ...[
                 const SizedBox(height: AppSpacing.xs),
                 Text(
@@ -442,6 +570,10 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                   enabled: !ocupado,
                   onChanged: (o) => setState(() => _elegida = o),
                 ),
+                if (_textoLeido case final t?) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(t, style: AppTextStyles.bodySmall),
+                ],
                 const SizedBox(height: AppSpacing.md),
               ],
 
@@ -458,19 +590,35 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                 onChanged: (_) => setState(() {}),
                 enabled: !ocupado,
                 keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(9),
+                ],
                 textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
                   labelText: 'Nro. de orden',
                   prefixIcon: const Icon(Icons.tag_rounded),
-                  helperText: _leido != null &&
-                          _leido!.orden.isNotEmpty &&
-                          !_leido!.ordenConfirmada
+                  // Ámbar: número sin confirmar o de largo raro. Revisarlo
+                  // contra la foto antes de mandárselo a la clienta.
+                  filled: _ordenDudosa,
+                  fillColor: AppColors.warningSurface,
+                  enabledBorder: _ordenDudosa
+                      ? const UnderlineInputBorder(
+                          borderSide: BorderSide(color: AppColors.warning, width: 2),
+                        )
+                      : null,
+                  helperText: _ordenDudosa
                       ? 'Revisa que coincida con el comprobante'
                       : null,
+                  helperStyle: const TextStyle(color: AppColors.warning),
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Falta el Nro. de orden' : null,
+                // Un número ya guardado (de antes de exigir 9 dígitos) no
+                // debe impedir reenviar el comprobante.
+                validator: (v) => v != null &&
+                        v.trim().isNotEmpty &&
+                        v.trim() == _elegida?.shalomOrden?.trim()
+                    ? null
+                    : validarOrdenShalom(v),
               ),
               const SizedBox(height: AppSpacing.md),
               TextFormField(
@@ -552,6 +700,20 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
                     : () => _guardar(enviar: false),
                 child: const Text('Solo guardar'),
               ),
+              if (_tanda case final t?)
+                TextButton(
+                  onPressed: ocupado
+                      ? null
+                      : () => Navigator.of(context).pop<_ResultadoEnvio>((
+                            texto: null,
+                            aviso: false,
+                            entregar: null,
+                            siguiente: t.siguiente(),
+                          )),
+                  child: Text(t.numero < t.total
+                      ? 'Saltar este voucher'
+                      : 'Saltar y terminar'),
+                ),
             ],
           ),
         ),

@@ -102,23 +102,26 @@ Future<ComprobanteShalom> _leer(TextRecognizer lector, String ruta) async {
 
 // ── Escáner de documentos ─────────────────────────────────────────────────────
 
+/// Máximo de vouchers en una tanda.
+const maxVouchersTanda = 10;
+
 /// Abre el escáner de documentos de Google (ML Kit, vía Google Play): detecta
-/// los bordes del voucher, lo recorta, endereza y limpia. Ruta del JPEG, o
-/// null si la usuaria cancela. Lanza si el escáner no está disponible.
-Future<String?> escanearDocumentoShalom() async {
+/// los bordes del voucher, lo recorta, endereza y limpia. Rutas de los JPEG
+/// (hasta [maxPaginas]); vacía si la usuaria cancela. Lanza si el escáner no
+/// está disponible.
+Future<List<String>> escanearDocumentoShalom({int maxPaginas = 1}) async {
   final escaner = DocumentScanner(
     options: DocumentScannerOptions(
       mode: ScannerMode.full, // con limpieza de sombras/manchas y filtros
-      pageLimit: 1,
+      pageLimit: maxPaginas,
       isGalleryImport: true,
     ),
   );
   try {
     final r = await escaner.scanDocument();
-    final imagenes = r.images;
-    return imagenes == null || imagenes.isEmpty ? null : imagenes.first;
+    return r.images ?? const [];
   } on PlatformException catch (e) {
-    if (e.message?.toLowerCase().contains('cancel') ?? false) return null;
+    if (e.message?.toLowerCase().contains('cancel') ?? false) return const [];
     rethrow;
   } finally {
     await escaner.close();

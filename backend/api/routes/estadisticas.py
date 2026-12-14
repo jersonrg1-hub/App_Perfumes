@@ -224,44 +224,66 @@ def get_resumen(repo: SheetsRepository = Depends(get_repo)):
 
 # ── Clientes ─────────────────────────────────────────────────────────────────
 
+def _ultimo_no_vacio(df: pd.DataFrame, col: str) -> dict:
+    """Por celular, el último valor no vacío de [col] (texto) — {} si no hay columna."""
+    if col not in df.columns:
+        return {}
+    v = df[col]
+    con_dato = df[v.notna() & (v.astype(str).str.strip() != "")]
+    ultimos = con_dato.groupby("Celular", sort=False).tail(1)
+    return dict(zip(ultimos["Celular"], ultimos[col].astype(str)))
+
+
 def _compute_clientes(df: pd.DataFrame) -> List[dict]:
+    """
+    Un registro por celular, ordenado por gasto. Agregado con groupby (sin
+    bucle de pandas por cliente): en Render el bucle tardaba segundos con
+    unos cientos de clientes.
+    - nombre: Comprador de la última fila del cliente (todas las filas).
+    - direccion/distrito: último valor no vacío (todas las filas).
+    - compras/items/gasto: solo ventas válidas (_ventas_validas).
+    - primera/ultima compra: fecha mínima/máxima (todas las filas).
+    """
+    if df.empty:
+        return []
+    df = df[df["Celular"].notna() & (df["Celular"].astype(str) != "")]
     if df.empty:
         return []
 
-    no_anuladas = _ventas_validas(df)
-    # Pre-agrupar no_anuladas por celular una sola vez — evita O(n_clientes × n_ventas)
-    ent_por_cel = {cel: g for cel, g in no_anuladas.groupby("Celular")} if not no_anuladas.empty else {}
+    grupos = df.groupby("Celular", sort=True)
+    ultimas = grupos.tail(1).set_index("Celular")
+    if "Fecha" in df.columns:
+        primera = grupos["Fecha"].min()
+        ultima = grupos["Fecha"].max()
+    else:
+        primera = ultima = pd.Series(dtype=object)
+
+    validas = _ventas_validas(df)
+    gv = validas.groupby("Celular", sort=False)
+    items = gv.size()
+    compras = gv["ID_Compra"].nunique() if "ID_Compra" in validas.columns else pd.Series(dtype=int)
+    gastado = gv["Precio_Cobrado"].sum() if "Precio_Cobrado" in validas.columns else pd.Series(dtype=float)
+
+    direcciones = _ultimo_no_vacio(df, "Direccion")
+    distritos = _ultimo_no_vacio(df, "Distrito")
+    tiene_comprador = "Comprador" in df.columns
+
+    def _fecha(serie: pd.Series, cel):
+        f = serie.get(cel)
+        return None if f is None or pd.isna(f) else str(f)
 
     clientes = []
-    for celular, group in df.groupby("Celular"):
-        if not celular:
-            continue
-
-        ent = ent_por_cel.get(celular, pd.DataFrame())
-        fechas = group["Fecha"].dropna().sort_values().tolist()
-        ultimo = group.iloc[-1]
-
-        direccion = ""
-        non_empty_dir = group[group["Direccion"].notna() & (group["Direccion"].str.strip() != "")]
-        if not non_empty_dir.empty:
-            direccion = str(non_empty_dir.iloc[-1]["Direccion"])
-
-        distrito = ""
-        if "Distrito" in group.columns:
-            non_empty_dis = group[group["Distrito"].notna() & (group["Distrito"].astype(str).str.strip() != "")]
-            if not non_empty_dis.empty:
-                distrito = str(non_empty_dis.iloc[-1]["Distrito"])
-
+    for celular in grupos.groups:  # mismo orden que groupby(sort=True)
         clientes.append({
             "celular":        str(celular),
-            "nombre":         str(ultimo["Comprador"]) if "Comprador" in group.columns else str(celular),
-            "direccion":      direccion,
-            "distrito":       distrito,
-            "total_compras":  int(ent["ID_Compra"].nunique()) if not ent.empty and "ID_Compra" in ent.columns else 0,
-            "total_items":    len(ent),
-            "total_gastado":  float(ent["Precio_Cobrado"].sum()) if not ent.empty and "Precio_Cobrado" in ent.columns else 0.0,
-            "primera_compra": str(fechas[0]) if fechas else None,
-            "ultima_compra":  str(fechas[-1]) if fechas else None,
+            "nombre":         str(ultimas.at[celular, "Comprador"]) if tiene_comprador else str(celular),
+            "direccion":      direcciones.get(celular, ""),
+            "distrito":       distritos.get(celular, ""),
+            "total_compras":  int(compras.get(celular, 0)),
+            "total_items":    int(items.get(celular, 0)),
+            "total_gastado":  float(gastado.get(celular, 0.0)),
+            "primera_compra": _fecha(primera, celular),
+            "ultima_compra":  _fecha(ultima, celular),
         })
 
     clientes.sort(key=lambda c: c["total_gastado"], reverse=True)

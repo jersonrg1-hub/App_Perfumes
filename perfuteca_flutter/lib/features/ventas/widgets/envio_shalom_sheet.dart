@@ -410,7 +410,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
   /// apareció igual dos veces en el comprobante).
   bool get _ordenDudosa {
     final o = _nroOrden.text.trim();
-    if (o.isEmpty) return false;
+    if (o.isEmpty || o == _elegida?.shalomOrden?.trim()) return false;
     if (o.length != 9) return true;
     final l = _leido;
     return l != null && l.orden == o && !l.ordenConfirmada;

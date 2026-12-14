@@ -40,7 +40,13 @@ def test_modelo_rechaza_vacios(campo):
 
 def test_modelo_orden_solo_digitos():
     with pytest.raises(ValidationError):
-        ShalomEnvioUpdate(orden="10000A001", codigo="K7PX", clave="1", filas_sheet=[2])
+        ShalomEnvioUpdate(orden="10000A001", codigo="K7PX", clave="4821", filas_sheet=[2])
+
+
+@pytest.mark.parametrize("clave", ["1", "482", "48210", "48A1", "４８２１"])
+def test_modelo_clave_4_numeros(clave):
+    with pytest.raises(ValidationError):
+        ShalomEnvioUpdate(orden="100000001", codigo="K7PX", clave=clave, filas_sheet=[2])
 
 
 def test_venta_response_coacciona_a_texto():

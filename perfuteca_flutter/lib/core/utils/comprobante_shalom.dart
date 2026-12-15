@@ -664,19 +664,22 @@ String claveSugerida({
 
 // ── Mensaje para la clienta ───────────────────────────────────────────────────
 
-/// Texto que acompaña la foto del comprobante por WhatsApp. La agencia es la
+/// Texto que acompaña la foto del comprobante por WhatsApp. La agencia es
+/// [agencia] (la de Shalom Pro, ver `agenciaDeShalomPro`) o, sin ella, la
 /// dirección guardada en la venta.
 String mensajeShalom({
   required OrdenAgrupada orden,
   required String nroOrden,
   required String codigo,
   required String clave,
+  String? agencia,
 }) {
   final nombre = (orden.comprador ?? '').trim().split(RegExp(r'\s+')).first;
-  final agencia = orden.direccion?.trim() ?? '';
+  final deShalom = agencia?.trim() ?? '';
+  final lugar = deShalom.isNotEmpty ? deShalom : orden.direccion?.trim() ?? '';
   return [
     'Hola${nombre.isEmpty ? '' : ' $nombre'} 👋 Tu pedido ya salió por Shalom 📦',
-    if (agencia.isNotEmpty) '📍 Agencia: $agencia',
+    if (lugar.isNotEmpty) '📍 Agencia: $lugar',
     '🔢 Nro. de orden: $nroOrden',
     '🔤 Código: $codigo',
     '🔑 Clave: $clave',

@@ -443,7 +443,7 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
         }
         return;
       }
-      _aviso(_mensajeError(e), error: true);
+      _aviso(mensajeErrorGuardarShalom(e), error: true);
       return;
     }
     if (!mounted) return;
@@ -509,15 +509,6 @@ class _EnvioShalomSheetState extends ConsumerState<EnvioShalomSheet> {
       ),
     );
     return r ?? false;
-  }
-
-  String _mensajeError(Object e) {
-    if (e is ServerException && e.statusCode == 409) {
-      return 'Esta venta cambió en la hoja. Cierra, recarga Pendientes '
-          'e intenta de nuevo.';
-    }
-    if (e is NetworkException) return e.message;
-    return 'No se pudieron guardar los datos. Intenta de nuevo.';
   }
 
   /// "En el comprobante: NOMBRE · AGENCIA", para comparar con la venta

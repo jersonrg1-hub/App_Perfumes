@@ -333,15 +333,47 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
         nuevoEstado: nuevoEstado,
       );
 
+  /// Anular repone stock y saca la orden de las métricas: con un toque
+  /// suelto al lado de "Marcar entregado" era fácil equivocarse.
+  Future<void> _anular() async {
+    final orden = widget.orden;
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Anular #${orden.idCompra}?'),
+        content: Text(
+          '${orden.comprador ?? 'Esta orden'} · '
+          'S/ ${orden.total.toStringAsFixed(2)}\n\n'
+          'Se repone el stock de los decants. Podrás deshacerlo unos '
+          'segundos.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            child: const Text('Anular'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmado != true) return;
+    _cambiarEstado('Anulado');
+  }
+
   /// Pedido Shalom sin comprobante: antes de marcarlo entregado pregunta si
   /// falta escanearlo — una vez entregado el escáner ya no lo encuentra
   /// (solo busca entre pendientes); queda el botón del Historial.
-  Future<void> _marcarEntregado() async {
+  /// Devuelve true si quedó marcada (el deslizar la deja salir solo así).
+  Future<bool> _marcarEntregado() async {
     final orden = widget.orden;
     final esShalom = GrupoEnvio.de(orden.tipoEnvio) == GrupoEnvio.shalom;
     if (!esShalom || orden.tieneDatosShalom) {
       _cambiarEstado('Entregado');
-      return;
+      return true;
     }
     final eleccion = await showDialog<_EleccionEntrega>(
       context: context,
@@ -366,14 +398,18 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
         ],
       ),
     );
-    if (!mounted) return;
+    if (!mounted) return false;
     switch (eleccion) {
       case _EleccionEntrega.entregar:
         _cambiarEstado('Entregado');
+        return true;
       case _EleccionEntrega.comprobante:
-        await mostrarEnvioShalom(context, orden: orden);
+        // Sin await: el sheet puede marcarla entregada al guardar, y para
+        // entonces la tarjeta (y su Dismissible) ya volvió a su sitio.
+        mostrarEnvioShalom(context, orden: orden);
+        return false;
       case null:
-        break; // cerró el diálogo: no hace nada
+        return false; // cerró el diálogo: no hace nada
     }
   }
 
@@ -425,6 +461,18 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                 ? AppColors.warning
                 : AppColors.primaryLight;
 
+    // Deslizar a la derecha = "Marcar entregado" (mismo camino que el botón,
+    // con su diálogo Shalom y su "Deshacer").
+    return Dismissible(
+      key: ValueKey('entregar-${orden.idCompra}'),
+      direction: DismissDirection.startToEnd,
+      confirmDismiss: (_) => _marcarEntregado(),
+      background: const _FondoEntregar(),
+      child: _tarjeta(orden, bordeUrgencia, diasAtraso),
+    );
+  }
+
+  Widget _tarjeta(OrdenAgrupada orden, Color bordeUrgencia, int? diasAtraso) {
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
       decoration: BoxDecoration(
@@ -678,7 +726,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => _cambiarEstado('Anulado'),
+                        onPressed: _anular,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.error,
                           side: const BorderSide(color: AppColors.error),
@@ -716,6 +764,34 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
 }
 
 enum _EleccionEntrega { entregar, comprobante }
+
+/// Fondo verde que asoma al deslizar una tarjeta para entregarla.
+class _FondoEntregar extends StatelessWidget {
+  const _FondoEntregar();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: AppColors.success,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.check_circle_outline_rounded,
+                color: AppColors.surface),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              'Entregado',
+              style: AppTextStyles.button.copyWith(color: AppColors.surface),
+            ),
+          ],
+        ),
+      );
+}
 
 // ── Chip de info ──────────────────────────────────────────────────────────────
 

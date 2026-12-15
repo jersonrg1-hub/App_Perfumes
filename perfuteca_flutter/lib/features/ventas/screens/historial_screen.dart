@@ -66,30 +66,47 @@ class _HistorialScreenState extends ConsumerState<HistorialScreen> {
     }
   }
 
-  List<VentaResponse> _aplicarFiltro(List<VentaResponse> ventas) {
-    if (_filtro == _FiltroFecha.todo) return ventas;
+  /// Primer día (hora Perú) que abarca el filtro; null = todo.
+  DateTime? _desde() {
     final now = nowPeru();
     final hoy = DateTime(now.year, now.month, now.day);
+    return switch (_filtro) {
+      _FiltroFecha.todo => null,
+      _FiltroFecha.hoy => hoy,
+      _FiltroFecha.semana => hoy.subtract(Duration(days: hoy.weekday - 1)),
+      _FiltroFecha.mes => DateTime(now.year, now.month),
+    };
+  }
+
+  List<VentaResponse> _aplicarFiltro(List<VentaResponse> ventas) {
+    final desde = _desde();
+    if (desde == null) return ventas;
     return ventas.where((v) {
-      if (v.fecha == null) return false;
-      try {
-        final d = DateTime.parse(v.fecha!);
-        final fecha = DateTime(d.year, d.month, d.day);
-        return switch (_filtro) {
-          _FiltroFecha.hoy => fecha == hoy,
-          _FiltroFecha.semana =>
-            !fecha.isBefore(hoy.subtract(Duration(days: hoy.weekday - 1))),
-          _FiltroFecha.mes => d.year == now.year && d.month == now.month,
-          _FiltroFecha.todo => true,
-        };
-      } catch (_) {
-        return false;
-      }
+      final d = DateTime.tryParse(v.fecha ?? '');
+      if (d == null) return false;
+      return !DateTime(d.year, d.month, d.day).isBefore(desde);
     }).toList();
+  }
+
+  /// El filtro solo ve lo ya cargado: pide páginas hasta cubrir su rango.
+  /// En microtask porque se llama desde el listener del mismo provider.
+  void _cubrirFiltro() {
+    final desde = _desde();
+    if (desde == null) return;
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(historialProvider.notifier).cubrirDesde(desde);
+    });
+  }
+
+  void _elegirFiltro(_FiltroFecha filtro) {
+    setState(() => _filtro = filtro);
+    _cubrirFiltro();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(historialProvider, (_, __) => _cubrirFiltro());
     final state = ref.watch(historialProvider);
     final perfumesMap = ref.watch(perfumesMapProvider).valueOrNull ?? {};
 
@@ -103,7 +120,7 @@ class _HistorialScreenState extends ConsumerState<HistorialScreen> {
     return Column(
       children: [
         SizedBox(
-          height: 40,
+          height: AppSpacing.xl + AppSpacing.lg,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
@@ -111,13 +128,13 @@ class _HistorialScreenState extends ConsumerState<HistorialScreen> {
               final (filtro, label) = entry;
               final sel = filtro == _filtro;
               return Padding(
-                padding: const EdgeInsets.only(right: 6),
+                padding: const EdgeInsets.only(right: AppSpacing.xs + AppSpacing.xxs),
                 child: GestureDetector(
-                  onTap: () => setState(() => _filtro = filtro),
+                  onTap: () => _elegirFiltro(filtro),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
                     curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
                     decoration: BoxDecoration(
                       color: sel ? AppColors.primaryDark : AppColors.surface,
                       borderRadius:
@@ -131,9 +148,8 @@ class _HistorialScreenState extends ConsumerState<HistorialScreen> {
                     child: Center(
                       child: AnimatedDefaultTextStyle(
                         duration: const Duration(milliseconds: 200),
-                        style: TextStyle(
-                          color: sel ? Colors.white : AppColors.textMuted,
-                          fontSize: 12,
+                        style: AppTextStyles.bodySmall.copyWith(
+                          color: sel ? AppColors.surface : AppColors.textMuted,
                           fontWeight: FontWeight.w600,
                         ),
                         child: Text(label),
@@ -169,6 +185,16 @@ class _HistorialScreenState extends ConsumerState<HistorialScreen> {
 
     final filtradas = _aplicarFiltro(state.ventas);
 
+    // Aún bajando páginas para cubrir el filtro: no mostrar "Sin ventas en
+    // este período" antes de tiempo.
+    final desde = _desde();
+    if (filtradas.isEmpty &&
+        desde != null &&
+        state.error == null &&
+        !historialCubreDesde(state, desde)) {
+      return const _HistorialSkeleton();
+    }
+
     Future<void> onRefresh() async {
       ref.invalidate(perfumesMapProvider);
       await ref.read(historialProvider.notifier).refresh();
@@ -190,7 +216,7 @@ class _HistorialScreenState extends ConsumerState<HistorialScreen> {
                     child: EmptyStateWidget(
                       icon: Icons.receipt_long_outlined,
                       title: 'Sin ventas registradas',
-                      subtitle: 'Registra ventas desde la pestaña Nueva Venta',
+                      subtitle: 'Las ventas que registres aparecerán aquí',
                       action: OutlinedButton.icon(
                         icon: const Icon(Icons.refresh_rounded, size: 16),
                         label: const Text('Actualizar'),
@@ -206,7 +232,7 @@ class _HistorialScreenState extends ConsumerState<HistorialScreen> {
               title: 'Sin ventas en este período',
               subtitle: 'Prueba con otro filtro de fecha',
               action: TextButton(
-                onPressed: () => setState(() => _filtro = _FiltroFecha.todo),
+                onPressed: () => _elegirFiltro(_FiltroFecha.todo),
                 child: const Text('Ver todo'),
               ),
             );
@@ -340,7 +366,7 @@ class _FechaHeader extends StatelessWidget {
           ),
           Container(
             padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm, vertical: 3),
+                horizontal: AppSpacing.sm, vertical: AppSpacing.xxs + 1),
             decoration: BoxDecoration(
               color: AppColors.primaryPale,
               borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
@@ -437,13 +463,13 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 1),
+                                  horizontal: AppSpacing.xs, vertical: AppSpacing.xxs / 2),
                               decoration: BoxDecoration(
                                 color: color.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(3),
+                                borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
                               ),
                               child: Text(
                                 orden.estado ?? 'pendiente',
@@ -455,7 +481,7 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: AppSpacing.xxs),
                         Text(
                           orden.comprador ?? '—',
                           style: AppTextStyles.body.copyWith(
@@ -465,10 +491,10 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: AppSpacing.xxs),
                         Wrap(
-                          spacing: 6,
-                          runSpacing: 2,
+                          spacing: AppSpacing.xs + AppSpacing.xxs,
+                          runSpacing: AppSpacing.xxs,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
@@ -478,10 +504,10 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                             if (orden.metodoPago != null)
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 5, vertical: 1),
+                                    horizontal: AppSpacing.xs, vertical: AppSpacing.xxs / 2),
                                 decoration: BoxDecoration(
                                   color: AppColors.goldLight,
-                                  borderRadius: BorderRadius.circular(3),
+                                  borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
                                 ),
                                 child: Text(
                                   orden.metodoPago!,
@@ -494,10 +520,10 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                             if (orden.tipoEnvio != null)
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 5, vertical: 1),
+                                    horizontal: AppSpacing.xs, vertical: AppSpacing.xxs / 2),
                                 decoration: BoxDecoration(
                                   color: AppColors.primaryLight,
-                                  borderRadius: BorderRadius.circular(3),
+                                  borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
                                 ),
                                 child: Text(
                                   orden.tipoEnvio!,
@@ -517,12 +543,11 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                     children: [
                       Text(
                         'S/ ${orden.total.toStringAsFixed(2)}',
-                        style: AppTextStyles.price.copyWith(
-                          fontSize: 16,
+                        style: AppTextStyles.priceSm.copyWith(
                           color: AppColors.primaryDark,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: AppSpacing.xs),
                       AnimatedRotation(
                         turns: _expandido ? 0.5 : 0,
                         duration: const Duration(milliseconds: 220),
@@ -625,7 +650,7 @@ class _OrdenHistorialCardState extends State<_OrdenHistorialCard> {
                                       '$marca  ·  ${item.mlVendido ?? '?'} ml',
                                       style: AppTextStyles.bodySmall.copyWith(
                                           color: AppColors.textMuted,
-                                          fontSize: 10),
+                                          fontSize: AppTextStyles.micro.fontSize),
                                     )
                                   else
                                     Text(
@@ -747,7 +772,7 @@ class _HistorialSkeleton extends StatelessWidget {
         width: w,
         height: h,
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: AppColors.surface,
           borderRadius: BorderRadius.circular(r),
         ),
       );
@@ -784,7 +809,7 @@ class _HistorialSkeleton extends StatelessWidget {
                 margin: const EdgeInsets.only(bottom: AppSpacing.sm),
                 padding: const EdgeInsets.all(AppSpacing.md),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: AppColors.surface,
                   borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
                 ),
                 child: Row(

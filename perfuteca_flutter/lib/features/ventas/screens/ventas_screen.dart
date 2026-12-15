@@ -127,9 +127,10 @@ class _VentasScreenState extends ConsumerState<VentasScreen>
           ),
           indicatorSize:    TabBarIndicatorSize.tab,
           indicatorPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          labelStyle: AppTextStyles.button.copyWith(fontSize: 11),
-          unselectedLabelStyle: const TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w500),
+          labelStyle: AppTextStyles.button
+              .copyWith(fontSize: AppTextStyles.caption.fontSize),
+          unselectedLabelStyle:
+              AppTextStyles.caption.copyWith(fontWeight: FontWeight.w500),
           tabs: const [
             Tab(
               icon: Icon(Icons.today_rounded, size: 18),

@@ -107,6 +107,39 @@ class HistorialNotifier extends Notifier<HistorialState> {
   }
 
   Future<void> refresh() => load();
+
+  /// Los filtros de fecha del Historial filtran lo ya cargado: pide la
+  /// siguiente página si aún no cubre desde [desde]. Sin esto "Este mes"
+  /// mostraba solo la primera página y, si la lista no llenaba la pantalla,
+  /// el scroll nunca pedía más. Se llama de nuevo con cada cambio de estado
+  /// hasta quedar cubierto; se detiene ante un error (pull-to-refresh lo
+  /// limpia).
+  void cubrirDesde(DateTime desde) {
+    if (state.isLoading || state.isLoadingMore || state.error != null) return;
+    if (historialCubreDesde(state, desde)) return;
+    loadMore();
+  }
+}
+
+/// true si lo cargado ya incluye todas las ventas desde [desde] (día, hora
+/// Perú). El backend las ordena por fecha descendente: basta con que la más
+/// vieja cargada sea anterior a [desde], o que no queden páginas.
+bool historialCubreDesde(HistorialState state, DateTime desde) {
+  if (!state.hasMore) return true;
+  final masVieja = fechaMasViejaVentas(state.ventas);
+  return masVieja != null && masVieja.isBefore(desde);
+}
+
+/// Día de la venta más antigua con fecha legible, o null si no hay ninguna.
+DateTime? fechaMasViejaVentas(List<VentaResponse> ventas) {
+  DateTime? min;
+  for (final v in ventas) {
+    final d = DateTime.tryParse(v.fecha ?? '');
+    if (d == null) continue;
+    final dia = DateTime(d.year, d.month, d.day);
+    if (min == null || dia.isBefore(min)) min = dia;
+  }
+  return min;
 }
 
 final historialProvider =

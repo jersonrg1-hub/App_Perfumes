@@ -677,11 +677,12 @@ String mensajeShalom({
   final deShalom = agencia?.trim() ?? '';
   final lugar = deShalom.isNotEmpty ? deShalom : orden.direccion?.trim() ?? '';
   return [
-    'Hola${nombre.isEmpty ? '' : ' $nombre'} 👋 Tu pedido ya salió por Shalom 📦',
+    'Hola${nombre.isEmpty ? '' : ' $nombre'} 👋 Tu pedido se llevó a Shalom 📦',
     if (lugar.isNotEmpty) '📍 Agencia: $lugar',
     '🔢 Nro. de orden: $nroOrden',
     '🔤 Código: $codigo',
-    '🔑 Clave: $clave',
+    // *texto* = negrita en WhatsApp.
+    '🔑 *Clave: $clave*',
     '¡Gracias por tu compra! 💜',
   ].join('\n');
 }

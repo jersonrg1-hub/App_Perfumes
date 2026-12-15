@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
+import 'package:perfuteca/core/utils/direccion_mapa.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
@@ -836,7 +837,7 @@ class _DireccionMaps extends StatelessWidget {
 
   Future<void> _abrir(BuildContext context) async {
     final partes = [
-      direccion,
+      direccionParaMapa(direccion),
       if (distrito?.trim().isNotEmpty == true) distrito!.trim(),
       'Perú',
     ];

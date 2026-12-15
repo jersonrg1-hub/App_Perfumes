@@ -1,7 +1,9 @@
 // Shalom Pro dentro de la app: la usuaria inicia sesión ella misma (la
 // sesión queda en el navegador interno mientras Shalom la mantenga) y la app
 // lee "Seguimiento de envíos" para traer orden y código exactos, sin OCR.
-// Nada pasa por el backend ni se guarda la contraseña.
+// Nada pasa por el backend ni se guarda la contraseña. El navegador interno
+// solo abre páginas https de Shalom y no da permisos (cámara, ubicación,
+// archivos) a la página.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -38,11 +40,42 @@ class ShalomProScreen extends ConsumerStatefulWidget {
   ConsumerState<ShalomProScreen> createState() => _ShalomProScreenState();
 }
 
+/// Lo que la lectura necesita de la API: pendientes (para proponer la
+/// venta) y órdenes ya guardadas (para no repetirlas).
+typedef _DatosVentas = ({
+  List<OrdenAgrupada> pendientes,
+  Set<String> guardadas,
+  bool pendientesOk,
+});
+
 class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
   InAppWebViewController? _web;
   bool _cargando = true;
   bool _leyendo = false;
   String _url = '';
+
+  /// Error de la página principal (sin internet, Shalom caído): se muestra
+  /// en vez de la página de error del navegador.
+  String? _errorCarga;
+
+  /// Cambia si el proceso del navegador se cae: crea un WebView nuevo.
+  int _webKey = 0;
+
+  /// Entre el toque y el inicio de la lectura: un doble toque no lee dos veces.
+  bool _iniciando = false;
+
+  /// Lectura en curso, para cortarla en la página si se pasa de tiempo.
+  int _nLectura = 0;
+
+  /// Se tocó "Leer envíos" fuera de Seguimiento y la app fue a abrirlo: si
+  /// al volver a tocar sigue sin estar ahí (Shalom cambió la dirección), se
+  /// lee donde esté.
+  bool _yaFueASeguimiento = false;
+
+  /// Pendientes y órdenes guardadas pedidas al abrir la pantalla: se cargan
+  /// mientras Shalom Pro abre (o mientras ella inicia sesión) y la primera
+  /// lectura no espera a la API. Las siguientes piden datos frescos.
+  Future<_DatosVentas>? _datosPrecargados;
 
   /// "Ver detalle" leídos / por leer mientras se lee (null: aún en la lista).
   (int, int)? _progreso;
@@ -54,6 +87,7 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
   bool get _enSeguimiento => _url.contains('/seguimientoenvios');
 
   void _quizasLeerSola() {
+    if (_enSeguimiento) _yaFueASeguimiento = false;
     if (!_leerAlLlegar || _leyendo || !_enSeguimiento) return;
     _leerAlLlegar = false;
     _leer(sola: true);
@@ -62,6 +96,11 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
   @override
   void initState() {
     super.initState();
+    // Tras el primer frame: Riverpod no deja refrescar un provider mientras
+    // se construye la pantalla.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _datosPrecargados ??= _cargarDatos();
+    });
     // Solo en una compilación de diagnóstico
     // (--dart-define=INSPECCIONAR_WEB=true): deja ver la página desde la
     // laptop (chrome://inspect). Nunca en el APK normal.
@@ -70,31 +109,78 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     }
   }
 
+  /// Pendientes y órdenes ya guardadas, en paralelo (antes iban una tras
+  /// otra: con Render despertando eran hasta 50 s). Cada una con tope de
+  /// tiempo; si falla, la lectura sigue con lo que haya.
+  Future<_DatosVentas> _cargarDatos() async {
+    final pendientesOk = ref
+        .read(pendientesProvider.future)
+        .timeout(const Duration(seconds: 25))
+        .then((_) => true, onError: (_) => false);
+    final guardadas = ref
+        .refresh(ordenesShalomYaGuardadasProvider.future)
+        .catchError((_) => <String>{});
+    final ok = await pendientesOk;
+    final g = await guardadas;
+    final pendientes = !mounted
+        ? const <OrdenAgrupada>[]
+        : ref
+                .read(pendientesAgrupadosProvider)
+                .valueOrNull
+                ?.de(GrupoEnvio.shalom) ??
+            const <OrdenAgrupada>[];
+    return (
+      pendientes: pendientes,
+      guardadas: g,
+      pendientesOk: ok,
+    );
+  }
+
   /// [sola]: lectura al llegar a la página; si Shalom pide iniciar sesión
   /// no avisa nada (ya se ve el formulario) y vuelve a leer sola después.
   Future<void> _leer({bool sola = false}) async {
     final web = _web;
-    if (web == null || _leyendo) return;
+    if (web == null || _leyendo || _iniciando) return;
+    _iniciando = true;
+    final WebUri? url;
+    try {
+      url = await web.getUrl().catchError((_) => null);
+    } finally {
+      _iniciando = false;
+    }
+    if (!mounted || _leyendo) return;
+    // La lectura solo se inyecta en Shalom Pro, nunca en otra página.
+    if (!esPaginaShalomPro(url)) {
+      // Sola no navega: evita ir y volver sin fin si Shalom redirige.
+      if (!sola) _irASeguimiento(leerAlLlegar: true);
+      return;
+    }
+    // Fuera de Seguimiento: ir allá y leer al llegar, en vez de pedirle
+    // que lo abra ella. Una vez: si Shalom cambió la dirección, se lee aquí.
+    if (!sola && !_enSeguimiento && !_yaFueASeguimiento) {
+      _yaFueASeguimiento = true;
+      _irASeguimiento(leerAlLlegar: true);
+      return;
+    }
     setState(() {
       _leyendo = true;
       _progreso = null;
     });
     // Primero las ya guardadas: a esas el JS no les abre "Ver detalle".
     // Pendientes también hace falta cargado: si no, ninguna venta se propone.
-    await ref
-        .read(pendientesProvider.future)
-        .timeout(const Duration(seconds: 25))
-        .then<void>((_) {}, onError: (_) {});
+    final precargados = _datosPrecargados;
+    _datosPrecargados = null;
+    var datos = await (precargados ?? _cargarDatos());
+    // La precarga falló (Render despertando al abrir): a estas alturas ya
+    // suele responder, se pide otra vez.
+    if (precargados != null && !datos.pendientesOk && mounted) {
+      datos = await _cargarDatos();
+    }
     if (!mounted) return;
     final detalles = ref.read(detallesShalomProProvider);
-    final guardadas = await ref
-        .refresh(ordenesShalomYaGuardadasProvider.future)
-        .catchError((_) => <String>{});
-    final pendientes = ref
-            .read(pendientesAgrupadosProvider)
-            .valueOrNull
-            ?.de(GrupoEnvio.shalom) ??
-        const <OrdenAgrupada>[];
+    final guardadas = datos.guardadas;
+    final pendientes = datos.pendientes;
+    final nLectura = ++_nLectura;
     LecturaShalomPro lectura;
     var fallo = false;
     try {
@@ -102,6 +188,7 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       final r = await web.callAsyncJavaScript(
         functionBody: jsLeerShalomPro,
         arguments: {
+          'lectura': '$nLectura',
           'saltar': {
             ...ordenesYaGuardadas(pendientes, guardadas),
             ...detalles.keys,
@@ -113,6 +200,10 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     } catch (_) {
       lectura = const LecturaShalomPro();
       fallo = true;
+      // Que la lectura vieja no siga abriendo detalles en la página.
+      web
+          .evaluateJavascript(source: jsCortarLecturaShalomPro)
+          .catchError((_) => null);
     }
     if (!mounted) return;
     setState(() {
@@ -159,10 +250,63 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(AppSpacing.radiusLg)),
       ),
-      builder: (_) => _ElegirEnvios(propuestas: propuestas),
+      builder: (_) => _ElegirEnvios(
+        propuestas: propuestas,
+        sinPendientes: !datos.pendientesOk,
+      ),
     );
     if (!mounted || elegidos == null || elegidos.isEmpty) return;
     Navigator.of(context).pop(elegidos);
+  }
+
+  void _irASeguimiento({bool leerAlLlegar = false}) {
+    if (leerAlLlegar) _leerAlLlegar = true;
+    _web?.loadUrl(urlRequest: URLRequest(url: WebUri(urlSeguimientoShalomPro)));
+  }
+
+  /// Borra la sesión de Shalom Pro del navegador interno (cookies y datos
+  /// guardados). Para cuando el celular cambia de manos.
+  Future<void> _cerrarSesion() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Cerrar sesión de Shalom Pro?'),
+        content: const Text(
+            'La próxima vez tendrás que entrar otra vez con tu cuenta.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Cerrar sesión'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await CookieManager.instance().deleteAllCookies();
+      await WebStorageManager.instance().deleteAllData();
+    } catch (_) {
+      if (mounted) _aviso('No pude cerrar la sesión. Intenta de nuevo.');
+      return;
+    }
+    ref.read(detallesShalomProProvider).clear();
+    if (!mounted) return;
+    _aviso('Sesión de Shalom Pro cerrada.');
+    _irASeguimiento();
+  }
+
+  /// Solo páginas https de Shalom. Lo demás (otro sitio, intent://, tel:,
+  /// http) no se abre: avisa y se queda donde está.
+  Future<NavigationActionPolicy> _filtrarNavegacion(NavigationAction a) async {
+    if (!a.isForMainFrame || navegacionPermitidaShalomPro(a.request.url)) {
+      return NavigationActionPolicy.ALLOW;
+    }
+    if (mounted) _aviso('Bloqueé un enlace que salía de Shalom Pro.');
+    return NavigationActionPolicy.CANCEL;
   }
 
   void _aviso(String texto) {
@@ -209,17 +353,22 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
           IconButton(
             tooltip: 'Ir a Seguimiento de envíos',
             icon: const Icon(Icons.local_shipping_outlined),
-            onPressed: _leyendo
-                ? null
-                : () => _web?.loadUrl(
-                      urlRequest:
-                          URLRequest(url: WebUri(urlSeguimientoShalomPro)),
-                    ),
+            onPressed: _leyendo ? null : _irASeguimiento,
           ),
           IconButton(
             tooltip: 'Recargar',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _leyendo ? null : () => _web?.reload(),
+          ),
+          PopupMenuButton<void>(
+            tooltip: 'Más',
+            enabled: !_leyendo,
+            itemBuilder: (_) => [
+              PopupMenuItem<void>(
+                onTap: _cerrarSesion,
+                child: const Text('Cerrar sesión de Shalom Pro'),
+              ),
+            ],
           ),
         ],
       ),
@@ -236,49 +385,127 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
           Expanded(
             // Mientras lee, la app abre y cierra "Ver detalle": un toque en
             // la página lo desordena.
-            child: IgnorePointer(
-              ignoring: _leyendo,
-              child: InAppWebView(
-                initialUrlRequest:
-                    URLRequest(url: WebUri(urlSeguimientoShalomPro)),
-                initialSettings: InAppWebViewSettings(
-                  javaScriptEnabled: true,
-                  // El ticket llama a print() y abre pestañas: aquí no sirven.
-                  supportMultipleWindows: false,
-                ),
-                onWebViewCreated: (c) {
-                  _web = c;
-                  c.addJavaScriptHandler(
-                    handlerName: handlerProgresoShalomPro,
-                    callback: (args) {
-                      if (!mounted || !_leyendo || args.length < 2) return null;
-                      final n = args[0], total = args[1];
-                      if (n is num && total is num) {
-                        setState(() => _progreso = (n.toInt(), total.toInt()));
+            child: Stack(
+              children: [
+                IgnorePointer(
+                  ignoring: _leyendo,
+                  child: InAppWebView(
+                    key: ValueKey(_webKey),
+                    initialUrlRequest:
+                        URLRequest(url: WebUri(urlSeguimientoShalomPro)),
+                    initialSettings: InAppWebViewSettings(
+                      javaScriptEnabled: true,
+                      // El ticket llama a print() y abre pestañas: aquí no sirven.
+                      supportMultipleWindows: false,
+                      javaScriptCanOpenWindowsAutomatically: false,
+                      // Solo Shalom por https ([_filtrarNavegacion]).
+                      useShouldOverrideUrlLoading: true,
+                      mixedContentMode:
+                          MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
+                      // La página no lee archivos del celular ni su ubicación.
+                      allowFileAccess: false,
+                      allowContentAccess: false,
+                      geolocationEnabled: false,
+                      safeBrowsingEnabled: true,
+                    ),
+                    shouldOverrideUrlLoading: (_, a) => _filtrarNavegacion(a),
+                    // Cámara, micrófono, etc.: Shalom Pro no los necesita.
+                    onPermissionRequest: (_, req) async => PermissionResponse(
+                      resources: req.resources,
+                      action: PermissionResponseAction.DENY,
+                    ),
+                    onReceivedError: (_, req, err) {
+                      if (req.isForMainFrame != true ||
+                          err.type == WebResourceErrorType.CANCELLED ||
+                          !mounted) {
+                        return;
                       }
-                      return null;
+                      setState(() => _errorCarga = switch (err.type) {
+                            final t
+                                when t == WebResourceErrorType.HOST_LOOKUP ||
+                                    t ==
+                                        WebResourceErrorType
+                                            .NOT_CONNECTED_TO_INTERNET =>
+                              'Sin internet. Revisa la conexión y reintenta.',
+                            _ => 'No se pudo abrir Shalom Pro. Reintenta en un '
+                                'momento.',
+                          });
                     },
-                  );
-                },
-                onLoadStart: (_, url) {
-                  if (mounted) setState(() => _cargando = true);
-                },
-                onLoadStop: (_, url) {
-                  if (mounted) {
-                    setState(() {
-                      _cargando = false;
-                      _url = url?.toString() ?? '';
-                    });
-                    _quizasLeerSola();
-                  }
-                },
-                onUpdateVisitedHistory: (_, url, __) {
-                  // Shalom Pro navega sin recargar (Vue): la URL cambia aquí.
-                  if (!mounted) return;
-                  setState(() => _url = url?.toString() ?? '');
-                  _quizasLeerSola();
-                },
-              ),
+                    // Shalom caído (5xx) al abrir la página principal.
+                    onReceivedHttpError: (_, req, res) {
+                      if (req.isForMainFrame != true ||
+                          (res.statusCode ?? 0) < 500 ||
+                          !mounted) {
+                        return;
+                      }
+                      setState(() => _errorCarga = 'Shalom Pro no responde '
+                          '(error ${res.statusCode}). Reintenta en un momento.');
+                    },
+                    // El proceso del navegador se cayó (falta de memoria): sin
+                    // esto Android cerraría la app. Se crea uno nuevo.
+                    onRenderProcessGone: (_, __) {
+                      if (!mounted) return;
+                      setState(() {
+                        _web = null;
+                        _leyendo = false;
+                        _progreso = null;
+                        _cargando = true;
+                        _webKey++;
+                      });
+                    },
+                    onWebViewCreated: (c) {
+                      _web = c;
+                      c.addJavaScriptHandler(
+                        handlerName: handlerProgresoShalomPro,
+                        callback: (args) {
+                          if (!mounted || !_leyendo || args.length < 2) {
+                            return null;
+                          }
+                          final n = args[0], total = args[1];
+                          if (n is num && total is num) {
+                            setState(
+                                () => _progreso = (n.toInt(), total.toInt()));
+                          }
+                          return null;
+                        },
+                      );
+                    },
+                    onLoadStart: (_, url) {
+                      if (mounted) {
+                        setState(() {
+                          _cargando = true;
+                          _errorCarga = null;
+                        });
+                      }
+                    },
+                    onLoadStop: (_, url) {
+                      if (mounted) {
+                        setState(() {
+                          _cargando = false;
+                          _url = url?.toString() ?? '';
+                        });
+                        _quizasLeerSola();
+                      }
+                    },
+                    onUpdateVisitedHistory: (_, url, __) {
+                      // Shalom Pro navega sin recargar (Vue): la URL cambia aquí.
+                      if (!mounted) return;
+                      setState(() => _url = url?.toString() ?? '');
+                      _quizasLeerSola();
+                    },
+                  ),
+                ),
+                if (_errorCarga case final error?)
+                  Positioned.fill(
+                    child: _ErrorCarga(
+                      mensaje: error,
+                      onReintentar: () {
+                        setState(() => _errorCarga = null);
+                        _irASeguimiento();
+                      },
+                    ),
+                  ),
+              ],
             ),
           ),
           SafeArea(
@@ -290,7 +517,7 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
                 child: FilledButton.icon(
                   // Siempre activo: si Shalom cambia la dirección de la
                   // página, la lectura sigue funcionando y el aviso orienta.
-                  onPressed: _leyendo ? null : _leer,
+                  onPressed: _leyendo || _errorCarga != null ? null : _leer,
                   icon: const Icon(Icons.download_rounded, size: 18),
                   label: Text(_leyendo
                       ? switch (_progreso) {
@@ -311,10 +538,48 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
   }
 }
 
+/// En lugar de la página de error del navegador: qué pasó y "Reintentar".
+class _ErrorCarga extends StatelessWidget {
+  const _ErrorCarga({required this.mensaje, required this.onReintentar});
+  final String mensaje;
+  final VoidCallback onReintentar;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: AppColors.surface,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.wifi_off_rounded,
+                  size: 40, color: AppColors.textMuted),
+              const SizedBox(height: AppSpacing.md),
+              Text(mensaje,
+                  textAlign: TextAlign.center, style: AppTextStyles.body),
+              const SizedBox(height: AppSpacing.md),
+              FilledButton.icon(
+                onPressed: onReintentar,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Reintentar'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Lista de envíos nuevos con su venta propuesta: marcados los probables.
 class _ElegirEnvios extends StatefulWidget {
-  const _ElegirEnvios({required this.propuestas});
+  const _ElegirEnvios({required this.propuestas, this.sinPendientes = false});
   final List<PropuestaShalomPro> propuestas;
+
+  /// No cargaron las ventas pendientes: no hay venta propuesta.
+  final bool sinPendientes;
 
   @override
   State<_ElegirEnvios> createState() => _ElegirEnviosState();
@@ -356,10 +621,15 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
             ],
           ),
           const SizedBox(height: AppSpacing.xs),
-          const Text(
-            'Marcados: los que coinciden con una venta pendiente. Al guardar '
-            'cada uno puedes cambiar la venta.',
-            style: AppTextStyles.bodySmall,
+          Text(
+            widget.sinPendientes
+                ? 'No pude cargar tus ventas pendientes: al guardar cada uno '
+                    'elige la venta a mano.'
+                : 'Marcados: los que coinciden con una venta pendiente. Al '
+                    'guardar cada uno puedes cambiar la venta.',
+            style: AppTextStyles.bodySmall.copyWith(
+              color: widget.sinPendientes ? AppColors.warning : null,
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           Flexible(

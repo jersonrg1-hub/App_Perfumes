@@ -77,18 +77,23 @@ EnvioShalomPro? _envioDe(ComprobanteShalom l, List<EnvioShalomPro> envios) {
   final exacta = orden.isEmpty ? null : unico((e) => e.orden == orden);
   if (exacta != null) return exacta;
   // Las dos lecturas del OCR dieron la misma orden y no está en la tanda:
-  // es el voucher de otro envío (órdenes del mismo día solo difieren en las
-  // últimas cifras), no uno mal leído.
-  if (l.ordenConfirmada && orden.length == 9) return null;
-  // Casi igual solo vale si el código no lo contradice.
-  bool codigoCalza(EnvioShalomPro e) => codigo.length != 4 || e.codigo == codigo;
+  // lo más probable es el voucher de otro envío (órdenes del mismo día solo
+  // difieren en las últimas cifras). Solo si el código leído es el de uno a
+  // un dígito, es este mal leído igual en las dos pasadas.
+  final confirmada = l.ordenConfirmada && orden.length == 9;
+  // Casi igual solo vale si el código no lo contradice (confirmada: si lo
+  // respalda).
+  bool codigoCalza(EnvioShalomPro e) =>
+      codigo.length == 4 ? e.codigo == codigo : !confirmada;
   return (orden.length == 9
           ? unico((e) => _aUnDigito(e.orden, orden) && codigoCalza(e))
           : null) ??
-      (parcial.length == 8
+      (parcial.length == 8 && !confirmada
           ? unico((e) => e.orden.startsWith(parcial) && codigoCalza(e))
           : null) ??
-      (codigo.length == 4 ? unico((e) => e.codigo == codigo) : null);
+      (codigo.length == 4 && !confirmada
+          ? unico((e) => e.codigo == codigo)
+          : null);
 }
 
 bool _aUnDigito(String a, String b) {

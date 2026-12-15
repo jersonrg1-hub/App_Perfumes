@@ -38,6 +38,7 @@ class _EnvioFalso extends EnvioShalomNotifier {
       <({String venta, String orden, String clave, String? foto, List<int> filas})>[];
   final fallar = <String>{};
   final repetidas = <String>{};
+  final conflicto = <String>{};
 
   @override
   Future<String?> guardar({
@@ -49,6 +50,9 @@ class _EnvioFalso extends EnvioShalomNotifier {
     bool permitirRepetida = false,
   }) async {
     if (fallar.contains(nroOrden)) throw const NetworkException();
+    if (conflicto.contains(nroOrden)) {
+      throw const ServerException('Conflicto', statusCode: 409);
+    }
     if (repetidas.contains(nroOrden) && !permitirRepetida) {
       throw const OrdenShalomRepetidaException(idVenta: 'V9', comprador: 'Otra');
     }
@@ -251,5 +255,11 @@ void main() {
     await tanda().cambiarFoto(_e1.orden, 'x.jpg');
     expect(fotos.guardadas, isEmpty);
     expect(estado().filas.first.foto, 'x.jpg');
+  });
+
+  test('venta cambiada en la hoja: pide Reintentar, no cerrar', () async {
+    envio.conflicto.add(_e1.orden);
+    await tanda().guardarTodos();
+    expect(estado().filas.first.error, 'Esta venta cambió en la hoja. Toca Reintentar.');
   });
 }

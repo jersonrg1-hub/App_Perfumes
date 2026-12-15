@@ -39,6 +39,9 @@ class TandaShalomProScreen extends ConsumerStatefulWidget {
 class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
   final _clave = TextEditingController();
 
+  /// Compartir abierto: un doble toque en "Enviar" no abre dos paneles.
+  bool _compartiendo = false;
+
   TandaShalomProNotifier get _tanda =>
       ref.read(tandaShalomProProvider.notifier);
 
@@ -342,6 +345,8 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
   }
 
   Future<void> _enviar(FilaTandaPro f) async {
+    if (_compartiendo) return;
+    _compartiendo = true;
     final bool elegido;
     try {
       elegido = await compartirEnvioShalom(
@@ -352,6 +357,8 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
       _aviso('No se pudo abrir Compartir. El mensaje quedó copiado.',
           error: true);
       return;
+    } finally {
+      _compartiendo = false;
     }
     // Cerró Compartir sin elegir chat: sigue pendiente de enviar.
     if (elegido && mounted) _tanda.marcarEnviada(f.orden);

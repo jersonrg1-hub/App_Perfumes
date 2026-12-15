@@ -97,14 +97,30 @@ void main() {
       expect(r.asignadas, {'223400001': 'a'});
     });
 
-    test('orden confirmada (las dos lecturas igual) que no está: sin ubicar', () {
-      final r = emparejarFotos([
-        (
+    FotoLeida confirmada(String orden, String codigo) => (
           ruta: 'a',
-          lectura: const ComprobanteShalom(
-              orden: '223400007', ordenConfirmada: true, codigo: 'W3DJ'),
-        ),
-      ], envios);
+          lectura: ComprobanteShalom(
+              orden: orden, ordenConfirmada: true, codigo: codigo),
+        );
+
+    test('orden confirmada que no está y sin código que la respalde: sin ubicar',
+        () {
+      expect(emparejarFotos([confirmada('223400007', '')], envios).sinUbicar,
+          ['a']);
+      expect(
+          emparejarFotos([confirmada('223400007', 'HCWM')], envios).sinUbicar,
+          ['a']);
+    });
+
+    test('orden confirmada pero mal leída en las dos pasadas: el código decide',
+        () {
+      // El OCR repite el mismo error en las dos lecturas y lo "confirma".
+      final r = emparejarFotos([confirmada('223400007', 'W3DJ')], envios);
+      expect(r.asignadas, {'223400001': 'a'});
+    });
+
+    test('orden confirmada lejos de todas: el código solo no basta', () {
+      final r = emparejarFotos([confirmada('987654321', 'W3DJ')], envios);
       expect(r.sinUbicar, ['a']);
     });
 

@@ -343,7 +343,10 @@ class TandaShalomProNotifier extends AutoDisposeNotifier<TandaProState> {
         orden,
         (f) => f.copyWith(
             estado: EstadoFilaPro.error,
-            error: () => mensajeErrorGuardarShalom(e)),
+            // Aquí Reintentar ya recarga Pendientes: no hace falta cerrar.
+            error: () => e is ServerException && e.statusCode == 409
+                ? 'Esta venta cambió en la hoja. Toca Reintentar.'
+                : mensajeErrorGuardarShalom(e)),
       );
     }
     return null;

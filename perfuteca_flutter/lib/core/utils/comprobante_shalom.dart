@@ -9,7 +9,6 @@
 
 import 'dart:math';
 
-import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 
 /// Datos leídos de un comprobante. Campos vacíos si no se encontraron.
@@ -689,114 +688,46 @@ String mensajeShalom({
 
 // ── Tanda de vouchers ─────────────────────────────────────────────────────────
 
-/// Varios vouchers guardados uno tras otro reabriendo el sheet: fotos
-/// escaneadas juntas o envíos traídos de Shalom Pro ([TandaShalom.dePro]).
-/// [fotos]/[envios] empiezan por el actual. [guardadas]: idCompra ya
-/// guardados en la tanda, que no se vuelven a sugerir.
+/// Varios vouchers escaneados juntos, guardados uno tras otro reabriendo el
+/// sheet. [fotos] empieza por la actual. [guardadas]: idCompra ya guardados
+/// en la tanda, que no se vuelven a sugerir. (Los envíos de Shalom Pro van
+/// en su propia pantalla: ver `tanda_shalom_pro.dart`.)
 class TandaShalom {
   const TandaShalom._({
     required this.fotos,
-    required this.envios,
     required this.numero,
     required this.total,
     this.guardadas = const {},
-    this.ventas = const {},
-    this.saltados = const [],
   });
 
   /// null si hay menos de 2 fotos (no es tanda).
   static TandaShalom? desde(List<String> fotos) => fotos.length < 2
       ? null
-      : TandaShalom._(fotos: fotos, envios: const [], numero: 1, total: fotos.length);
-
-  /// Envíos de Shalom Pro (aunque sea uno: el sheet se abre igual con sus
-  /// datos). null si no hay ninguno. [ventas]: orden → idCompra de la venta
-  /// que la lista propuso para ese envío.
-  static TandaShalom? dePro(
-    List<EnvioShalomPro> envios, {
-    Map<String, String> ventas = const {},
-  }) =>
-      envios.isEmpty
-          ? null
-          : TandaShalom._(
-              fotos: const [],
-              envios: envios,
-              numero: 1,
-              total: envios.length,
-              ventas: ventas,
-            );
+      : TandaShalom._(fotos: fotos, numero: 1, total: fotos.length);
 
   final List<String> fotos;
-  final List<EnvioShalomPro> envios;
   final int numero;
   final int total;
   final Set<String> guardadas;
 
-  /// Tanda de Shalom Pro: orden del envío → idCompra propuesto en la lista.
-  final Map<String, String> ventas;
-
-  /// Envíos de Shalom Pro que se saltaron sin guardar.
-  final List<EnvioShalomPro> saltados;
-
-  /// Foto actual (tanda de fotos).
+  /// Foto actual.
   String get actual => fotos.isEmpty ? '' : fotos.first;
 
-  /// Envío actual (tanda de Shalom Pro), o null.
-  EnvioShalomPro? get envioActual => envios.isEmpty ? null : envios.first;
+  /// Ya no queda ninguna por ver.
+  bool get terminada => fotos.isEmpty;
 
-  /// Ya no queda ninguno por ver.
-  bool get terminada => fotos.isEmpty && envios.isEmpty;
-
-  /// Envíos de Shalom Pro que quedaron sin guardar: los saltados y los que
-  /// no se llegaron a ver (si la tanda se cerró a medias).
-  List<EnvioShalomPro> get sinGuardar => [...saltados, ...envios];
-
-  /// idCompra propuesto para el envío actual (null si ninguno).
-  String? get ventaPropuesta {
-    final e = envioActual;
-    return e == null ? null : ventas[e.orden];
-  }
-
-  /// idCompra propuestos para los envíos que vienen después del actual: no
-  /// se eligen solos para este.
-  Set<String> get ventasReservadas => {
-        for (final e in envios.skip(1))
-          if (ventas[e.orden] case final id?) id,
-      };
-
-  /// La tanda sin el actual, aunque no quede ninguno ([terminada]).
-  /// [guardada]: la venta que se guardó con él; null = se saltó.
+  /// La tanda sin la actual, aunque no quede ninguna ([terminada]).
+  /// [guardada]: la venta que se guardó con ella; null = se saltó.
   TandaShalom avanzar({String? guardada}) => TandaShalom._(
         fotos: fotos.isEmpty ? fotos : fotos.sublist(1),
-        envios: envios.isEmpty ? envios : envios.sublist(1),
         numero: numero + 1,
         total: total,
         guardadas: {...guardadas, if (guardada != null) guardada},
-        ventas: ventas,
-        saltados: [
-          ...saltados,
-          if (guardada == null && envioActual != null) envioActual!,
-        ],
       );
 
-  /// Como [avanzar], pero null si era el último.
+  /// Como [avanzar], pero null si era la última.
   TandaShalom? siguiente({String? guardada}) {
     final t = avanzar(guardada: guardada);
     return t.terminada ? null : t;
   }
-}
-
-/// Resumen de una tanda de Shalom Pro que dejó envíos sin guardar (null si
-/// no hace falta: tanda de fotos, de un solo envío o sin pendientes).
-String? resumenTandaPro(TandaShalom t) {
-  if (t.fotos.isNotEmpty || t.total < 2) return null;
-  final faltan = t.sinGuardar;
-  if (faltan.isEmpty) return null;
-  final nombres = [
-    for (final e in faltan) e.nombre.isEmpty ? e.orden : e.nombre,
-  ].join(', ');
-  final g = t.guardadas.length;
-  return '${g == 1 ? '1 guardado' : '$g guardados'} · '
-      '${faltan.length == 1 ? '1 quedó' : '${faltan.length} quedaron'} sin '
-      'guardar: $nombres.';
 }

@@ -284,36 +284,6 @@ Set<String> ordenesYaGuardadas(
         if ((p.shalomOrden ?? '').trim().isNotEmpty) p.shalomOrden!.trim(),
     };
 
-/// Orden → idCompra de la venta propuesta para cada envío elegido en la
-/// lista, para [TandaShalom.dePro].
-Map<String, String> ventasPropuestas(List<PropuestaShalomPro> elegidas) => {
-      for (final p in elegidas)
-        if (p.venta case final v?) p.envio.orden: v.idCompra,
-    };
-
-/// Venta a elegir sola en el sheet para un envío de Shalom Pro: la que la
-/// lista propuso ([propuesta]) si sigue entre las [candidatas]; si no, la
-/// elección automática de siempre sin las [reservadas] para los envíos que
-/// vienen después en la tanda ni las que ya tienen comprobante (esas se
-/// pueden elegir a mano, pero nunca solas).
-OrdenAgrupada? ventaParaEnvioPro({
-  required List<CandidataShalom> candidatas,
-  String? propuesta,
-  Set<String> reservadas = const {},
-}) {
-  if (propuesta != null) {
-    for (final c in candidatas) {
-      if (c.orden.idCompra == propuesta) return c.orden;
-    }
-  }
-  return eleccionAutomatica([
-    for (final c in candidatas)
-      if (!reservadas.contains(c.orden.idCompra) &&
-          (c.orden.shalomOrden ?? '').trim().isEmpty)
-        c,
-  ]);
-}
-
 /// Lee "Seguimiento de envíos": la tabla de escritorio (`.shipment-row`) y,
 /// si no está, las tarjetas de celular (`.shipment-card`); las dos vistas
 /// están siempre en la página y una va oculta. Por cada envío abre "Ver

@@ -156,6 +156,8 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
       final ruta = s.sinUbicar.first;
       final orden = await showDialog<String>(
         context: context,
+        // Un toque fuera no debe tirar la foto sin querer.
+        barrierDismissible: false,
         builder: (_) => _DeQuienEs(ruta: ruta, filas: s.filas),
       );
       if (!mounted) return;
@@ -181,12 +183,13 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
                 title: const Text('Ver foto'),
                 onTap: () => Navigator.pop(ctx, 'ver'),
               ),
-            if (f.editable) ...[
+            if (f.editable || f.guardada)
               ListTile(
                 leading: const Icon(Icons.add_a_photo_outlined),
                 title: Text(f.foto == null ? 'Poner foto' : 'Cambiar foto'),
                 onTap: () => Navigator.pop(ctx, 'cambiar'),
               ),
+            if (f.editable) ...[
               if (f.foto != null)
                 ListTile(
                   leading: const Icon(Icons.hide_image_outlined),
@@ -208,8 +211,43 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
         final fuente = await _elegirFuente(varias: false);
         if (fuente == null || !mounted) return;
         final rutas = await _fotos(fuente, una: true);
-        if (rutas.isNotEmpty && mounted) _tanda.asignarFoto(rutas.first, f.orden);
+        if (rutas.isEmpty || !mounted) return;
+        await _tanda.cambiarFoto(f.orden, rutas.first);
+        // Ya guardada queda en la misma ruta: sin esto la miniatura seguiría
+        // mostrando la foto anterior.
+        if (ref.read(tandaShalomProProvider).filas
+                .where((x) => x.orden == f.orden)
+                .firstOrNull
+                ?.foto
+            case final r?) {
+          await ResizeImage(FileImage(File(r)), width: _FotoChica.anchoCache)
+              .evict();
+          if (mounted) setState(() {});
+        }
     }
+  }
+
+  Future<void> _quitarEnvio(FilaTandaPro f) async {
+    final quitar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Quitar a ${f.envio.nombre.isEmpty ? f.orden : f.envio.nombre} '
+            'de esta tanda?'),
+        content: const Text('No se guarda ni se envía. Vuelve a salir la '
+            'próxima vez que traigas de Shalom Pro.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Quitar'),
+          ),
+        ],
+      ),
+    );
+    if (quitar == true && mounted) _tanda.quitarEnvio(f.orden);
   }
 
   // ── Venta ─────────────────────────────────────────────────────────────────
@@ -369,7 +407,7 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
     final conFoto = s.filas.where((f) => f.foto != null).length;
 
     // Primer frame: los envíos se cargan justo después (ver initState).
-    if (s.filas.isEmpty) {
+    if (!s.iniciada) {
       return Scaffold(
         appBar: AppBar(title: const Text('Envíos de Shalom Pro')),
         body: const Center(
@@ -448,6 +486,12 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
             const SizedBox(height: AppSpacing.sm),
 
             // ── Envíos ──
+            if (s.filas.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(AppSpacing.lg),
+                child: Text('No quedan envíos en esta tanda.',
+                    textAlign: TextAlign.center, style: AppTextStyles.body),
+              ),
             for (final f in s.filas) ...[
               _FilaEnvio(
                 fila: f,
@@ -456,6 +500,7 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
                 ocupado: ocupado,
                 onFoto: () => _fotoDeFila(f),
                 onVenta: () => _elegirVenta(f),
+                onQuitar: () => _quitarEnvio(f),
                 onReintentar: () => _reintentar(f),
                 onEnviar: () => _enviar(f),
               ),
@@ -506,11 +551,13 @@ class _FilaEnvio extends StatelessWidget {
     required this.ocupado,
     required this.onFoto,
     required this.onVenta,
+    required this.onQuitar,
     required this.onReintentar,
     required this.onEnviar,
   });
 
   final FilaTandaPro fila;
+  final VoidCallback onQuitar;
 
   /// Su venta está también en otro envío.
   final bool repetida;
@@ -519,6 +566,14 @@ class _FilaEnvio extends StatelessWidget {
   final VoidCallback onVenta;
   final VoidCallback onReintentar;
   final VoidCallback onEnviar;
+
+  /// N° de otro comprobante que la venta elegida ya tenía (se reemplaza al
+  /// guardar), o null.
+  String? get _reemplaza {
+    if (!fila.editable) return null;
+    final otra = fila.venta?.shalomOrden?.trim() ?? '';
+    return otra.isEmpty || otra == fila.orden ? null : otra;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -595,9 +650,23 @@ class _FilaEnvio extends StatelessWidget {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
+                      if (_reemplaza case final otra?)
+                        Text(
+                          'Ya tenía el comprobante N° $otra: se reemplaza',
+                          style: AppTextStyles.bodySmall
+                              .copyWith(color: AppColors.warning),
+                        ),
                     ],
                   ),
                 ),
+                if (f.editable)
+                  IconButton(
+                    tooltip: 'Quitar de esta tanda',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: ocupado ? null : onQuitar,
+                    icon: const Icon(Icons.close_rounded,
+                        size: 18, color: AppColors.textMuted),
+                  ),
               ],
             ),
             if (f.error case final err?) ...[
@@ -698,6 +767,9 @@ class _FotoChica extends StatelessWidget {
 
   static const _lado = 64.0;
 
+  /// Ancho al que se decodifica la miniatura (3x el lado).
+  static const anchoCache = 192;
+
   @override
   Widget build(BuildContext context) {
     final r = ruta;
@@ -719,7 +791,7 @@ class _FotoChica extends StatelessWidget {
                 : Image.file(
                     File(r),
                     fit: BoxFit.cover,
-                    cacheWidth: 192,
+                    cacheWidth: anchoCache,
                     errorBuilder: (_, __, ___) => const Icon(
                         Icons.broken_image_outlined,
                         color: AppColors.textMuted),
@@ -765,8 +837,10 @@ class _DeQuienEs extends StatelessWidget {
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            const Text('No pude leer su Nro. de orden. Toca la foto para '
-                'verla grande.', style: AppTextStyles.bodySmall),
+            const Text(
+                'Su Nro. de orden no se leyó bien o no es de ninguno de estos '
+                'envíos. Toca la foto para verla grande.',
+                style: AppTextStyles.bodySmall),
             for (final f in abiertas)
               ListTile(
                 contentPadding: EdgeInsets.zero,

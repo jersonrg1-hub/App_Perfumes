@@ -85,7 +85,11 @@ class TandaProState {
     this.guardando = false,
     this.sinUbicar = const [],
     this.entregar = true,
+    this.iniciada = false,
   });
+
+  /// Ya se cargaron los envíos (antes, la pantalla muestra que carga).
+  final bool iniciada;
 
   final List<FilaTandaPro> filas;
 
@@ -138,6 +142,7 @@ class TandaProState {
         guardando: guardando ?? this.guardando,
         sinUbicar: sinUbicar ?? this.sinUbicar,
         entregar: entregar ?? this.entregar,
+        iniciada: iniciada,
       );
 }
 
@@ -148,6 +153,7 @@ class TandaShalomProNotifier extends AutoDisposeNotifier<TandaProState> {
   /// Arranca con los envíos elegidos y la venta que la lista propuso.
   void iniciar(List<PropuestaShalomPro> propuestas, {required String clave}) {
     state = TandaProState(
+      iniciada: true,
       clave: clave,
       filas: [
         for (final p in propuestas)
@@ -224,6 +230,35 @@ class TandaShalomProNotifier extends AutoDisposeNotifier<TandaProState> {
 
   void descartarFoto(String ruta) => state = state.copyWith(
       sinUbicar: [...state.sinUbicar.where((r) => r != ruta)]);
+
+  /// Cambia la foto de un envío. Si ya está guardado, la guarda en la
+  /// carpeta de la app en lugar de la anterior y queda por reenviar.
+  Future<void> cambiarFoto(String orden, String ruta) async {
+    final f = _fila(orden);
+    if (f == null) return;
+    if (f.editable) {
+      _cambiar(orden, (f) => f.copyWith(foto: () => ruta));
+      return;
+    }
+    final venta = f.venta;
+    if (!f.guardada || venta == null) return;
+    var nueva = ruta;
+    try {
+      nueva = await ref
+          .read(comprobantesShalomStoreProvider)
+          .guardar(venta.idCompra, ruta);
+    } catch (_) {
+      // Sin copia en la carpeta igual se manda la elegida.
+    }
+    _cambiar(orden, (f) => f.copyWith(foto: () => nueva, enviada: false));
+  }
+
+  /// Saca de la tanda un envío aún sin guardar (no es venta, o su venta ya
+  /// no está pendiente): no impide guardar los demás.
+  void quitarEnvio(String orden) => state = state.copyWith(filas: [
+        for (final f in state.filas)
+          if (f.orden != orden || f.guardada) f,
+      ]);
 
   void quitarFoto(String orden) =>
       _cambiar(orden, (f) => f.editable ? f.copyWith(foto: () => null) : f);

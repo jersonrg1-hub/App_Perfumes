@@ -63,8 +63,20 @@ class _EnvioFalso extends EnvioShalomNotifier {
   }
 }
 
+/// Carpeta de fotos en memoria.
+class _FotosFalsas extends ComprobantesShalomStore {
+  final guardadas = <String, String>{};
+
+  @override
+  Future<String> guardar(String idCompra, String origen) async {
+    guardadas[idCompra] = origen;
+    return 'guardada/$idCompra.jpg';
+  }
+}
+
 void main() {
   late _EnvioFalso envio;
+  late _FotosFalsas fotos;
   late ProviderContainer c;
   late Map<String, ComprobanteShalom> ocr;
   late List<VentaResponse> pendientes;
@@ -76,7 +88,9 @@ void main() {
     envio = _EnvioFalso();
     ocr = {};
     pendientes = [];
+    fotos = _FotosFalsas();
     c = ProviderContainer(overrides: [
+      comprobantesShalomStoreProvider.overrideWithValue(fotos),
       pendientesProvider.overrideWith((_) async => pendientes),
       envioShalomProvider.overrideWith(() => envio),
       lectorComprobanteShalomProvider.overrideWithValue(
@@ -206,5 +220,36 @@ void main() {
     c.dispose(); // la pantalla se cerró
     await expectLater(lectura, completes);
     c = ProviderContainer(); // para el tearDown
+  });
+
+  test('quitar un envío sin venta deja guardar los demás', () async {
+    tanda().elegirVenta(_e2.orden, null);
+    expect(estado().puedeGuardar, isFalse);
+    tanda().quitarEnvio(_e2.orden);
+    expect(estado().filas.map((f) => f.orden), [_e1.orden]);
+    expect(estado().puedeGuardar, isTrue);
+    expect(estado().iniciada, isTrue);
+  });
+
+  test('un envío ya guardado no se quita', () async {
+    await tanda().guardarTodos();
+    tanda().quitarEnvio(_e1.orden);
+    expect(estado().filas, hasLength(2));
+  });
+
+  test('cambiar la foto de uno ya guardado la guarda y pide reenviar', () async {
+    await tanda().guardarTodos();
+    tanda().marcarEnviada(_e1.orden);
+    await tanda().cambiarFoto(_e1.orden, 'nueva.jpg');
+    expect(fotos.guardadas['V1'], 'nueva.jpg');
+    final f = estado().filas.first;
+    expect(f.foto, 'guardada/V1.jpg');
+    expect(f.enviada, isFalse);
+  });
+
+  test('cambiar la foto de uno sin guardar solo la pone', () async {
+    await tanda().cambiarFoto(_e1.orden, 'x.jpg');
+    expect(fotos.guardadas, isEmpty);
+    expect(estado().filas.first.foto, 'x.jpg');
   });
 }

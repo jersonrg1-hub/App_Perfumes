@@ -20,6 +20,7 @@ Deploy Render:
 """
 import logging
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -76,6 +77,13 @@ async def lifespan(app: FastAPI):
     except RuntimeError as e:
         logger.error("[ERROR] Configuracion incompleta: %s", e)
 
+    # Estadísticas siempre calientes (ver precalentar_estadisticas)
+    detener = threading.Event()
+    threading.Thread(
+        target=_bucle_precalentado, args=(detener,),
+        name="precalentar-estadisticas", daemon=True,
+    ).start()
+
     # Autenticación
     if not os.environ.get("API_KEY"):
         logger.warning("[WARN] API_KEY no configurada — endpoints sensibles sin autenticacion")
@@ -83,7 +91,31 @@ async def lifespan(app: FastAPI):
         logger.info("[OK] Autenticacion X-API-Key activa")
 
     yield
+    detener.set()
     logger.info("API detenida")
+
+
+# Menor que el TTL de ventas/stats (300 s): el refresco llega antes de que
+# venza y ninguna request paga la lectura a Sheets (~4 s medidos en Render).
+_INTERVALO_PRECALENTADO_S = 240
+
+
+def _bucle_precalentado(detener: threading.Event) -> None:
+    """Hilo daemon: precalienta al arrancar y luego cada 4 min. Best-effort —
+    un fallo de Sheets solo se loguea y se reintenta en la próxima vuelta
+    (las requests siguen cargando por su cuenta como antes)."""
+    from backend.api.dependencies import get_repo
+    from backend.api.routes.estadisticas import precalentar_estadisticas
+
+    while not detener.is_set():
+        try:
+            t0 = time.perf_counter()
+            precalentar_estadisticas(get_repo())
+            logger.info("[OK] Estadisticas precalentadas en %.2fs", time.perf_counter() - t0)
+        except Exception as e:
+            logger.warning("[WARN] Precalentado de estadisticas fallo: %s: %s",
+                           type(e).__name__, e)
+        detener.wait(_INTERVALO_PRECALENTADO_S)
 
 
 # ── App ───────────────────────────────────────────────────────────────────────

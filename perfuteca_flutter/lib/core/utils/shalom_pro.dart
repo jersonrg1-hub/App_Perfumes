@@ -14,6 +14,29 @@ import 'package:perfuteca/models/orden_agrupada.dart';
 
 const urlSeguimientoShalomPro = 'https://pro.shalom.pe/seguimientoenvios';
 
+/// Host de Shalom Pro: solo ahí se inyecta la lectura.
+const hostShalomPro = 'pro.shalom.pe';
+
+/// Dominios a los que el navegador interno puede ir en la página principal
+/// (con sus subdominios). Fuera de ellos no se navega: un enlace o
+/// redirección rara no saca a la usuaria (con su sesión) a otro sitio.
+const _dominiosShalom = ['shalom.pe', 'shalom.com.pe'];
+
+/// Si el navegador interno puede abrir [u] como página principal: solo
+/// https a Shalom (y about:blank, que usa el propio WebView). Los marcos
+/// internos (reCAPTCHA de Google) no pasan por aquí.
+bool navegacionPermitidaShalomPro(Uri? u) {
+  if (u == null) return false;
+  if (u.scheme == 'about') return true;
+  if (u.scheme != 'https') return false;
+  final host = u.host.toLowerCase();
+  return _dominiosShalom.any((d) => host == d || host.endsWith('.$d'));
+}
+
+/// Si [u] es una página de Shalom Pro (https), donde se puede leer.
+bool esPaginaShalomPro(Uri? u) =>
+    u != null && u.scheme == 'https' && u.host.toLowerCase() == hostShalomPro;
+
 /// Handler de JS por el que [jsLeerShalomPro] avisa cuántos "Ver detalle"
 /// lleva: `(n, total)`.
 const handlerProgresoShalomPro = 'progresoShalomPro';
@@ -296,6 +319,8 @@ OrdenAgrupada? ventaParaEnvioPro({
 /// están siempre en la página y una va oculta. Por cada envío abre "Ver
 /// detalle" para sacar celular y destino, con tope de tiempo: sin detalle
 /// solo se pierde ayuda para elegir la venta, nunca orden ni código.
+/// Argumento `lectura`: id de esta lectura; al empezar otra (o al
+/// cortarla con [jsCortarLecturaShalomPro]) esta deja de abrir detalles.
 /// Argumento `saltar` (lista de órdenes): a esas no se les abre el
 /// detalle (ya guardadas, o con detalle leído antes en esta sesión), así el
 /// tiempo se va en los envíos nuevos. Avisa el avance por
@@ -315,6 +340,11 @@ const pideSesion = () => !!document.querySelector('input[type="password"]');
 // La orden de 9 dígitos de un texto como "N° Orden: 123456789".
 const nueve = (t) => ((t || '').replace(/\s/g, '').match(/(?<!\d)\d{9}(?!\d)/) || [''])[0];
 const yaGuardadas = new Set(typeof saltar !== 'undefined' && Array.isArray(saltar) ? saltar : []);
+// Una sola lectura a la vez: si la app empieza otra (o corta esta por
+// tiempo), la anterior deja de abrir detalles y termina con lo que tenga.
+const miLectura = typeof lectura !== 'undefined' ? lectura : String(Date.now());
+window.__lecturaShalomPro = miLectura;
+const cortada = () => window.__lecturaShalomPro !== miLectura;
 const avisar = (n, total) => {
   try {
     const p = window.flutter_inappwebview.callHandler('progresoShalomPro', n, total);
@@ -328,7 +358,7 @@ let tarjetas = [];
 for (let i = 0; i < 40; i++) {
   filas = [...document.querySelectorAll('.shipment-row')];
   tarjetas = [...document.querySelectorAll('.shipment-card')];
-  if (filas.length || tarjetas.length) break;
+  if (filas.length || tarjetas.length || cortada()) break;
   if (pideSesion()) return JSON.stringify({ sesion: false, filas: 0, envios: [] });
   await esperar(200);
 }
@@ -446,7 +476,7 @@ let seguidos = 0;
 let abiertos = 0;
 for (let i = 0; i < porVer.length; i++) {
   const e = porVer[i];
-  if (Date.now() - inicio > 60000) break;
+  if (Date.now() - inicio > 60000 || cortada()) break;
   if ((fallidos >= 2 && abiertos === 0) || seguidos >= 3) break;
   avisar(i + 1, porVer.length);
   let ok = false;
@@ -474,3 +504,7 @@ return JSON.stringify({
   envios: envios.map(({ ver, ...e }) => e),
 });
 ''';
+
+/// Corta la lectura en curso (la que se pasó de tiempo en la app): deja de
+/// abrir "Ver detalle" y no choca con la siguiente.
+const jsCortarLecturaShalomPro = 'window.__lecturaShalomPro = null;';

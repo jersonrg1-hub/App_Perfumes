@@ -307,4 +307,37 @@ void main() {
       expect(sin.tieneDetalle, isFalse);
     });
   });
+
+  group('navegación del navegador interno', () {
+    test('solo https de Shalom y subdominios', () {
+      for (final u in [
+        'https://pro.shalom.pe/seguimientoenvios',
+        'https://shalom.pe/',
+        'https://www.shalom.com.pe/rastrea',
+        'about:blank',
+      ]) {
+        expect(navegacionPermitidaShalomPro(Uri.parse(u)), isTrue, reason: u);
+      }
+      for (final u in [
+        'http://pro.shalom.pe/',
+        'https://evilshalom.pe/',
+        'https://pro.shalom.pe.ejemplo.com/',
+        'https://ejemplo.com/?r=shalom.pe',
+        'intent://abrir#Intent;end',
+        'tel:900000000',
+        'file:///sdcard/x.html',
+      ]) {
+        expect(navegacionPermitidaShalomPro(Uri.parse(u)), isFalse, reason: u);
+      }
+      expect(navegacionPermitidaShalomPro(null), isFalse);
+    });
+
+    test('la lectura solo se inyecta en pro.shalom.pe por https', () {
+      expect(esPaginaShalomPro(Uri.parse(urlSeguimientoShalomPro)), isTrue);
+      expect(esPaginaShalomPro(Uri.parse('https://PRO.SHALOM.PE/login')), isTrue);
+      expect(esPaginaShalomPro(Uri.parse('http://pro.shalom.pe/')), isFalse);
+      expect(esPaginaShalomPro(Uri.parse('https://shalom.pe/')), isFalse);
+      expect(esPaginaShalomPro(null), isFalse);
+    });
+  });
 }

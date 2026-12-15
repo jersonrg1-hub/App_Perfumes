@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query
 
 from backend.api.dependencies import (
     get_repo, get_ventas_cached, verify_api_key, paginate, cargar_o_503,
-    cache_resumen, cache_clientes, cache_historico,
+    cache_resumen, cache_clientes, cache_historico, refrescar_cache_ventas,
 )
 from backend.repositories.sheets_repository import SheetsRepository
 from backend.core.config import es_decant, hoy_peru  # hoy_peru retorna date directamente
@@ -204,22 +204,24 @@ def get_resumen(repo: SheetsRepository = Depends(get_repo)):
     Devuelve métricas pre-computadas: hoy, mes, semana, tamaños, top perfumes.
     Cache interno 5 min — invalida automáticamente al registrar una venta.
     """
-    def _calcular() -> dict:
-        df = cargar_o_503(get_ventas_cached, repo, "las ventas")
-        # Pendientes count — unique orders, not items
-        pendientes_count = 0
-        if not df.empty and "Estado" in df.columns:
-            pend_df = df[df["Estado"] == "Pendiente"]
-            if "ID_Compra" in pend_df.columns:
-                pendientes_count = int(pend_df["ID_Compra"].nunique())
-            else:
-                pendientes_count = len(pend_df)
+    return cache_resumen.obtener(
+        lambda: _calcular_resumen(cargar_o_503(get_ventas_cached, repo, "las ventas"))
+    )
 
-        result = _compute_resumen(df, pendientes_count)
-        result["pendientes_por_envio"] = _pendientes_por_envio(df)
-        return result
 
-    return cache_resumen.obtener(_calcular)
+def _calcular_resumen(df: pd.DataFrame) -> dict:
+    # Pendientes count — unique orders, not items
+    pendientes_count = 0
+    if not df.empty and "Estado" in df.columns:
+        pend_df = df[df["Estado"] == "Pendiente"]
+        if "ID_Compra" in pend_df.columns:
+            pendientes_count = int(pend_df["ID_Compra"].nunique())
+        else:
+            pendientes_count = len(pend_df)
+
+    result = _compute_resumen(df, pendientes_count)
+    result["pendientes_por_envio"] = _pendientes_por_envio(df)
+    return result
 
 
 # ── Clientes ─────────────────────────────────────────────────────────────────
@@ -532,3 +534,23 @@ def get_historico(repo: SheetsRepository = Depends(get_repo)):
     return cache_historico.obtener(
         lambda: _compute_historico(cargar_o_503(get_ventas_cached, repo, "las ventas"))
     )
+
+
+# ── Precalentado en segundo plano ────────────────────────────────────────────
+
+def precalentar_estadisticas(repo: SheetsRepository) -> None:
+    """
+    Relee ventas de Sheets y recalcula resumen/clientes/histórico antes de que
+    venza el TTL: con caché vencida, abrir Histórico tardaba ~4 s (lectura de
+    la hoja + agregado); así la request sale de memoria (~0.25 s).
+    Lo llama el hilo de main.py. Las escrituras de la app siguen invalidando
+    al instante; si una ocurre durante el refresco, no se guarda nada viejo
+    (contadores de generación en dependencies.py).
+    """
+    refrescar_cache_ventas(repo)
+    # df se pide DENTRO de cada cálculo (después de que refrescar() tome su
+    # generación): si se tomara antes, una venta registrada entre medio
+    # dejaría guardadas stats sin ella.
+    cache_resumen.refrescar(lambda: _calcular_resumen(get_ventas_cached(repo)))
+    cache_clientes.refrescar(lambda: _compute_clientes(get_ventas_cached(repo)))
+    cache_historico.refrescar(lambda: _compute_historico(get_ventas_cached(repo)))

@@ -120,6 +120,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 - Getters/invalidadores comparten `_leer_o_cargar` / `_vaciar` (un lock por caché).
 - `get_image_url` memoizado (`lru_cache`); `construir_image_index` limpia esa caché.
 - Stats (`cache_resumen`, `cache_clientes`, `cache_historico`): `CacheDerivado`, TTL 5 min, se invalidan juntos con `invalidar_derivados_ventas()` en cada cambio de ventas que afecte métricas. Calculan fuera del lock con contador de generación: un resultado calculado antes de una invalidación no se guarda.
+- Precalentado: hilo daemon de `main.py` (`_bucle_precalentado`, cada 240 s < TTL) llama `precalentar_estadisticas` → `refrescar_cache_ventas` (lee Sheets fuera del lock; no guarda si `_gen_ventas` cambió por invalidar/parchear durante la lectura) + `CacheDerivado.refrescar` de resumen/clientes/histórico. Con caché vencida /historico tardaba ~4 s en Render; caliente ~0.25 s. El df se pide dentro de cada cálculo, no antes (si no, una venta entre medio dejaría stats sin ella). No corre en pytest (sin `TestClient`/lifespan).
 - Venta válida para métricas: `Estado` en `("Entregado", "Pendiente")` (`ESTADOS_VALIDOS` en `estadisticas.py`).
 - Campos `ml` / `total_ml` de resumen e histórico cuentan **solo decants** (`_ml`); soles y pedidos sí incluyen completos. `total_ml` de cada perfume en los tops no cambia.
 

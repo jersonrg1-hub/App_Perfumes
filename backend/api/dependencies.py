@@ -197,7 +197,34 @@ def invalidar_cache_completos() -> None:
 
 def invalidar_cache_ventas() -> None:
     """Llamar tras registrar o actualizar una venta."""
+    global _gen_ventas
+    with _lock_ventas:
+        _gen_ventas += 1
     _vaciar(_cache_ventas, _lock_ventas, "ventas")
+
+
+# Cambia con cada invalidación o parche del caché de ventas. El refresco en
+# segundo plano lee Sheets fuera del lock y solo guarda si no cambió: si la
+# app escribió mientras tanto, el df leído podría no incluir esa escritura.
+_gen_ventas = 0
+
+
+def refrescar_cache_ventas(repo: SheetsRepository) -> bool:
+    """
+    Relee la hoja de ventas y reemplaza el caché (reinicia su TTL) sin hacer
+    esperar a las requests: la lectura a Sheets va fuera del lock.
+    True si se guardó; False si una escritura de la app lo invalidó/parchó
+    durante la lectura (gana lo de la app; la próxima request recarga).
+    """
+    with _lock_ventas:
+        gen = _gen_ventas
+    df = repo.fetch_sales()
+    with _lock_ventas:
+        if gen != _gen_ventas:
+            return False
+        _cache_ventas[_K] = df
+    logger.debug("Cache ventas refrescado en segundo plano")
+    return True
 
 
 def invalidar_cache_cotizaciones() -> None:
@@ -245,7 +272,9 @@ def parchear_cache_ventas(
     quita las filas (anuladas: fetch_sales las excluye). Si el caché no está
     cargado no hace nada; si falta alguna columna, invalida (fallback seguro).
     """
+    global _gen_ventas
     with _lock_ventas:
+        _gen_ventas += 1
         try:
             df = _cache_ventas[_K]
         except KeyError:
@@ -290,6 +319,12 @@ class CacheDerivado:
         with self._lock:
             if self._valor is not None and (time.monotonic() - self._ts) < self._ttl:
                 return self._valor
+        return self.refrescar(calcular)
+
+    def refrescar(self, calcular):
+        """Calcula y guarda aunque el valor siga vigente (precalentado en
+        segundo plano), con la misma regla de generación que obtener()."""
+        with self._lock:
             gen = self._gen
         valor = calcular()
         with self._lock:

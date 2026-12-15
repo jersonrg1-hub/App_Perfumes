@@ -8,29 +8,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:perfuteca/core/utils/comprobante_shalom.dart';
 import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/shalom_provider.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
-import 'package:perfuteca/features/ventas/widgets/envio_shalom_sheet.dart';
+import 'package:perfuteca/features/ventas/screens/tanda_shalom_pro_screen.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
 import 'package:perfuteca/theme/app_text_styles.dart';
 
-/// Abre Shalom Pro y, si la usuaria elige envíos, los guarda en tanda con el
-/// sheet de siempre ([mostrarEnvioShalom]).
+/// Abre Shalom Pro y, si la usuaria elige envíos, los guarda y manda juntos
+/// en [TandaShalomProScreen].
 Future<void> traerDeShalomPro(BuildContext context) async {
   final navigator = Navigator.of(context);
   final elegidas = await navigator.push<List<PropuestaShalomPro>>(
     MaterialPageRoute(builder: (_) => const ShalomProScreen()),
   );
-  final tanda = TandaShalom.dePro(
-    [for (final p in elegidas ?? const <PropuestaShalomPro>[]) p.envio],
-    ventas: ventasPropuestas(elegidas ?? const []),
+  if (elegidas == null || elegidas.isEmpty || !navigator.mounted) return;
+  await navigator.push<void>(
+    MaterialPageRoute(
+      builder: (_) => TandaShalomProScreen(propuestas: elegidas),
+    ),
   );
-  if (tanda == null || !navigator.mounted) return;
-  await mostrarEnvioShalom(navigator.context, tanda: tanda);
 }
 
 class ShalomProScreen extends ConsumerStatefulWidget {
@@ -661,8 +660,8 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
                 ? null
                 : () => Navigator.of(context).pop(elegidos),
             child: Text(elegidos.length == 1
-                ? 'Guardar 1 envío'
-                : 'Guardar ${elegidos.length} envíos'),
+                ? 'Seguir con 1 envío'
+                : 'Seguir con ${elegidos.length} envíos'),
           ),
         ],
       ),

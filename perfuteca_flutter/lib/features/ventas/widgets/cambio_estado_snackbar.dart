@@ -5,6 +5,56 @@ import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 
+/// Marca entregadas varias ventas con **un** snackbar "N entregadas ·
+/// Deshacer" (la tanda de Shalom Pro). Deshacer las devuelve todas; al
+/// cerrarse sin deshacer se confirman todas.
+void entregarVariasConDeshacer({
+  required ProviderContainer container,
+  required ScaffoldMessengerState messenger,
+  required List<OrdenAgrupada> ordenes,
+}) {
+  final notifier = container.read(cambioEstadoDiferidoProvider.notifier);
+  final programadas = [
+    for (final o in ordenes)
+      if (notifier.programar(o, 'Entregado')) o,
+  ];
+  if (programadas.isEmpty) return;
+  HapticFeedback.lightImpact();
+  final n = programadas.length;
+  messenger.hideCurrentSnackBar();
+  messenger
+      .showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        persist: false,
+        content: Text(n == 1
+            ? 'Entregada · #${programadas.first.idCompra} '
+                '${programadas.first.comprador ?? ''}'
+                .trim()
+            : '$n ventas entregadas'),
+        action: SnackBarAction(label: 'Deshacer', onPressed: () {}),
+      ))
+      .closed
+      .then((reason) async {
+    if (reason == SnackBarClosedReason.action) {
+      for (final o in programadas) {
+        notifier.deshacer(o.idCompra);
+      }
+      return;
+    }
+    final fallidas = <String>[];
+    for (final o in programadas) {
+      final r = await notifier.confirmar(o.idCompra);
+      if (!r.ok) fallidas.add('#${o.idCompra}');
+    }
+    if (fallidas.isNotEmpty) {
+      messenger.showSnackBar(SnackBar(
+        content: Text('No se pudo marcar entregada: ${fallidas.join(', ')}'),
+        backgroundColor: AppColors.error,
+      ));
+    }
+  });
+}
+
 /// Oculta la orden de Pendientes y ofrece "Deshacer"; el API se llama recién
 /// cuando el snackbar se cierra sin deshacer (timeout, swipe, u otra acción
 /// que lo reemplaza). Recibe [container] y [messenger] ya capturados: quien

@@ -910,40 +910,41 @@ class _Aviso extends StatelessWidget {
   }
 }
 
-/// Foto del comprobante; al tocarla se abre en pantalla completa con zoom
-/// para revisar letras parecidas del código.
+/// Foto del comprobante a pantalla completa, con zoom: para revisar letras
+/// parecidas del código.
+void verFotoComprobante(BuildContext context, String ruta) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => Dialog.fullscreen(
+      backgroundColor: AppColors.textPrimary,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: InteractiveViewer(
+              maxScale: 6,
+              child: Center(child: Image.file(File(ruta))),
+            ),
+          ),
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: IconButton(
+                onPressed: () => Navigator.pop(ctx),
+                icon: const Icon(Icons.close_rounded, color: AppColors.surface),
+                tooltip: 'Cerrar',
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Foto del comprobante; al tocarla se abre en pantalla completa con zoom.
 class _Miniatura extends StatelessWidget {
   const _Miniatura({required this.ruta});
   final String ruta;
-
-  void _ampliar(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog.fullscreen(
-        backgroundColor: AppColors.textPrimary,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: InteractiveViewer(
-                maxScale: 6,
-                child: Center(child: Image.file(File(ruta))),
-              ),
-            ),
-            SafeArea(
-              child: Align(
-                alignment: Alignment.topRight,
-                child: IconButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  icon: const Icon(Icons.close_rounded, color: AppColors.surface),
-                  tooltip: 'Cerrar',
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -951,7 +952,7 @@ class _Miniatura extends StatelessWidget {
       button: true,
       label: 'Ampliar foto del comprobante',
       child: GestureDetector(
-        onTap: () => _ampliar(context),
+        onTap: () => verFotoComprobante(context, ruta),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
           child: Container(

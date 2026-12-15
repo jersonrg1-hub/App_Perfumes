@@ -33,6 +33,12 @@ class _EstadisticasScreenState extends ConsumerState<EstadisticasScreen>
   void initState() {
     super.initState();
     _tab = TabController(length: 3, vsync: this);
+    // Precarga Histórico mientras se mira Resumen: al cambiar de tab los
+    // datos ya están (keepAlive). Mismo provider/invalidaciones que antes,
+    // así que no cambia cuándo se refrescan.
+    Future.microtask(() {
+      if (mounted) ref.read(historialGlobalProvider.future).ignore();
+    });
     _tab.addListener(() {
       if (_tab.index == 2 && _tab.previousIndex != 2) {
         _masKey.currentState?.volverAlMenu();

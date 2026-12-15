@@ -579,10 +579,22 @@ TopPerfume _topPerfumeFromJson(Map<String, dynamic> e, Map<String, dynamic> perf
   return (decants, m['top_completos'] as List<dynamic>? ?? []);
 }
 
+/// /historico y el catálogo en paralelo: antes se esperaba uno y recién
+/// después se pedía el otro, sumando ambas latencias al abrir Histórico.
+Future<(Map<String, dynamic>, Map<String, dynamic>)> _historicoYPerfumes(
+  Ref ref,
+) async {
+  final dataF     = ref.watch(historicoBackendProvider.future);
+  final perfumesF = ref.watch(perfumesMapProvider.future);
+  // Evita "unhandled error" si dataF falla mientras se espera perfumesF.
+  dataF.ignore();
+  perfumesF.ignore();
+  return (await dataF, await perfumesF);
+}
+
 final historialGlobalProvider = FutureProvider<HistorialGlobalStats>((ref) async {
   ref.keepAlive();
-  final data        = await ref.watch(historicoBackendProvider.future);
-  final perfumesMap = await ref.watch(perfumesMapProvider.future);
+  final (data, perfumesMap) = await _historicoYPerfumes(ref);
 
   final totalVentas   = (data['total_ventas']    as num?)?.toInt()    ?? 0;
   final totalIngresos = (data['total_ingresos']  as num?)?.toDouble() ?? 0;
@@ -751,7 +763,6 @@ HistoricoPeriodo historicoPeriodoDesdeJson(
 
 final historicoPeriodoProvider =
     FutureProvider.family<HistoricoPeriodo, String>((ref, periodo) async {
-  final data        = await ref.watch(historicoBackendProvider.future);
-  final perfumesMap = await ref.watch(perfumesMapProvider.future);
+  final (data, perfumesMap) = await _historicoYPerfumes(ref);
   return historicoPeriodoDesdeJson(data, periodo, perfumesMap);
 });

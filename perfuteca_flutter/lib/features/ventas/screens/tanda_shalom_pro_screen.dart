@@ -304,8 +304,9 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
   }
 
   Future<void> _enviar(FilaTandaPro f) async {
+    final bool elegido;
     try {
-      await compartirEnvioShalom(
+      elegido = await compartirEnvioShalom(
         mensaje: _tanda.mensajeDe(f.orden),
         rutaFoto: f.foto,
       );
@@ -314,15 +315,18 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
           error: true);
       return;
     }
-    if (mounted) _tanda.marcarEnviada(f.orden);
+    // Cerró Compartir sin elegir chat: sigue pendiente de enviar.
+    if (elegido && mounted) _tanda.marcarEnviada(f.orden);
   }
 
   // ── Salir ─────────────────────────────────────────────────────────────────
 
   Future<void> _salir() async {
     final s = ref.read(tandaShalomProProvider);
-    if (s.guardando) {
-      _aviso('Espera a que termine de guardar.');
+    if (s.guardando || s.leyendoFotos) {
+      _aviso(s.guardando
+          ? 'Espera a que termine de guardar.'
+          : 'Espera a que termine de leer las fotos.');
       return;
     }
     final faltan = s.faltanEnviar;
@@ -363,6 +367,15 @@ class _TandaShalomProScreenState extends ConsumerState<TandaShalomProScreen> {
     final ocupado = s.guardando || s.leyendoFotos;
     final porGuardar = s.porGuardar.length;
     final conFoto = s.filas.where((f) => f.foto != null).length;
+
+    // Primer frame: los envíos se cargan justo después (ver initState).
+    if (s.filas.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Envíos de Shalom Pro')),
+        body: const Center(
+            child: CircularProgressIndicator(color: AppColors.primary)),
+      );
+    }
 
     return PopScope(
       canPop: false,

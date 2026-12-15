@@ -9,6 +9,7 @@ import 'package:perfuteca/core/utils/comprobante_shalom.dart';
 import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/core/utils/tanda_shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/shalom_provider.dart';
+import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 
 /// OCR de una foto de voucher. Provider para cambiarlo en pruebas.
@@ -176,7 +177,7 @@ class TandaShalomProNotifier extends AutoDisposeNotifier<TandaProState> {
   void elegirVenta(String orden, OrdenAgrupada? venta) => _cambiar(
         orden,
         (f) => f.editable
-            ? f.copyWith(venta: () => venta, dudosa: false, repetida: () => null)
+            ? f.copyWith(venta: () => venta, dudosa: false)
             : f,
       );
 
@@ -244,12 +245,20 @@ class TandaShalomProNotifier extends AutoDisposeNotifier<TandaProState> {
   }
 
   /// Vuelve a guardar una fila con error. [permitirRepetida]: la usuaria
-  /// confirmó usar un Nro. de orden que ya está en otra venta.
+  /// confirmó usar un Nro. de orden que ya está en otra venta. Recarga antes
+  /// Pendientes: si falló porque la venta cambió en la hoja, así se guarda.
   Future<OrdenAgrupada?> reintentar(String orden,
       {bool permitirRepetida = false}) async {
     if (state.guardando || !state.claveValida) return null;
     state = state.copyWith(guardando: true);
     try {
+      try {
+        await ref
+            .refresh(pendientesProvider.future)
+            .timeout(const Duration(seconds: 25));
+      } catch (_) {
+        // Sin recarga se intenta con lo que haya.
+      }
       return await _guardar(orden, permitirRepetida: permitirRepetida);
     } finally {
       state = state.copyWith(guardando: false);
@@ -259,8 +268,9 @@ class TandaShalomProNotifier extends AutoDisposeNotifier<TandaProState> {
   Future<OrdenAgrupada?> _guardar(String orden,
       {bool permitirRepetida = false}) async {
     final f = _fila(orden);
-    final venta = f?.venta;
-    if (f == null || venta == null || f.guardada) return null;
+    final elegida = f?.venta;
+    if (f == null || elegida == null || f.guardada) return null;
+    final venta = _alDia(elegida);
     _cambiar(
       orden,
       (f) => f.copyWith(
@@ -320,6 +330,21 @@ class TandaShalomProNotifier extends AutoDisposeNotifier<TandaProState> {
 
   void marcarEnviada(String orden) =>
       _cambiar(orden, (f) => f.copyWith(enviada: true));
+
+  /// [venta] como está ahora en Pendientes (filas de la hoja al día): la
+  /// propuesta se cargó al abrir Shalom Pro y la hoja pudo cambiar. Si ya no
+  /// está en Pendientes, la que se tenía.
+  OrdenAgrupada _alDia(OrdenAgrupada venta) {
+    final frescas = ref
+            .read(pendientesAgrupadosProvider)
+            .valueOrNull
+            ?.de(GrupoEnvio.shalom) ??
+        const <OrdenAgrupada>[];
+    for (final o in frescas) {
+      if (o.idCompra == venta.idCompra) return o;
+    }
+    return venta;
+  }
 
   FilaTandaPro? _fila(String orden) {
     for (final f in state.filas) {

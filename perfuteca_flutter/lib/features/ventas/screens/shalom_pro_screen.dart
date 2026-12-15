@@ -622,10 +622,10 @@ class _ElegirEnviosState extends State<_ElegirEnvios> {
           const SizedBox(height: AppSpacing.xs),
           Text(
             widget.sinPendientes
-                ? 'No pude cargar tus ventas pendientes: al guardar cada uno '
-                    'elige la venta a mano.'
-                : 'Marcados: los que coinciden con una venta pendiente. Al '
-                    'guardar cada uno puedes cambiar la venta.',
+                ? 'No pude cargar tus ventas pendientes: en el siguiente paso '
+                    'elige la venta de cada uno.'
+                : 'Marcados: los que coinciden con una venta pendiente. En el '
+                    'siguiente paso puedes cambiar la venta.',
             style: AppTextStyles.bodySmall.copyWith(
               color: widget.sinPendientes ? AppColors.warning : null,
             ),

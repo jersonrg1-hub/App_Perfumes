@@ -81,6 +81,39 @@ void main() {
       expect(r.asignadas, {'111111112': 'a'});
     });
 
+    test('a un dígito pero con otro código: es otro voucher, sin ubicar', () {
+      // Órdenes del mismo día difieren en las últimas cifras: un voucher
+      // de un envío que no está en la tanda no debe ir con la clienta más
+      // parecida.
+      final r = emparejarFotos(
+          [foto('a', orden: '223400007', codigo: 'HCWM')], envios);
+      expect(r.asignadas, isEmpty);
+      expect(r.sinUbicar, ['a']);
+    });
+
+    test('a un dígito con el mismo código: es este envío mal leído', () {
+      final r = emparejarFotos(
+          [foto('a', orden: '223400007', codigo: 'W3DJ')], envios);
+      expect(r.asignadas, {'223400001': 'a'});
+    });
+
+    test('orden confirmada (las dos lecturas igual) que no está: sin ubicar', () {
+      final r = emparejarFotos([
+        (
+          ruta: 'a',
+          lectura: const ComprobanteShalom(
+              orden: '223400007', ordenConfirmada: true, codigo: 'W3DJ'),
+        ),
+      ], envios);
+      expect(r.sinUbicar, ['a']);
+    });
+
+    test('parcial con otro código: sin ubicar', () {
+      final r = emparejarFotos(
+          [foto('a', parcial: '22340000', codigo: 'HCWM')], envios);
+      expect(r.sinUbicar, ['a']);
+    });
+
     test('orden parcial de 8 dígitos', () {
       final r = emparejarFotos([foto('a', parcial: '22340000')], envios);
       expect(r.asignadas, {'223400001': 'a'});

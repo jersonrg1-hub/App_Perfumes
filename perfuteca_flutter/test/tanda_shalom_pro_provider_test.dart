@@ -8,10 +8,11 @@ import 'package:perfuteca/core/utils/comprobante_shalom.dart';
 import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/shalom_provider.dart';
 import 'package:perfuteca/features/ventas/providers/tanda_shalom_pro_provider.dart';
+import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/venta.dart';
 
-OrdenAgrupada _venta(String id, String comprador) =>
+OrdenAgrupada _venta(String id, String comprador, {int fila = 2}) =>
     OrdenAgrupada(idCompra: id, items: [
       VentaResponse(
         idCompra: id,
@@ -19,6 +20,7 @@ OrdenAgrupada _venta(String id, String comprador) =>
         direccion: 'Agencia guardada',
         estado: 'Pendiente',
         tipoEnvio: 'Shalom',
+        filaSheet: fila,
       ),
     ]);
 
@@ -32,7 +34,8 @@ const _e2 = EnvioShalomPro(orden: '223400001', codigo: 'W3DJ', nombre: 'Rosa');
 
 /// Guarda en memoria; falla para las órdenes en [fallar] o [repetidas].
 class _EnvioFalso extends EnvioShalomNotifier {
-  final guardados = <({String venta, String orden, String clave, String? foto})>[];
+  final guardados =
+      <({String venta, String orden, String clave, String? foto, List<int> filas})>[];
   final fallar = <String>{};
   final repetidas = <String>{};
 
@@ -49,8 +52,13 @@ class _EnvioFalso extends EnvioShalomNotifier {
     if (repetidas.contains(nroOrden) && !permitirRepetida) {
       throw const OrdenShalomRepetidaException(idVenta: 'V9', comprador: 'Otra');
     }
-    guardados.add(
-        (venta: orden.idCompra, orden: nroOrden, clave: clave, foto: fotoNueva));
+    guardados.add((
+      venta: orden.idCompra,
+      orden: nroOrden,
+      clave: clave,
+      foto: fotoNueva,
+      filas: orden.filas,
+    ));
     return fotoNueva == null ? null : 'guardada/${orden.idCompra}.jpg';
   }
 }
@@ -59,6 +67,7 @@ void main() {
   late _EnvioFalso envio;
   late ProviderContainer c;
   late Map<String, ComprobanteShalom> ocr;
+  late List<VentaResponse> pendientes;
 
   TandaShalomProNotifier tanda() => c.read(tandaShalomProProvider.notifier);
   TandaProState estado() => c.read(tandaShalomProProvider);
@@ -66,7 +75,9 @@ void main() {
   setUp(() {
     envio = _EnvioFalso();
     ocr = {};
+    pendientes = [];
     c = ProviderContainer(overrides: [
+      pendientesProvider.overrideWith((_) async => pendientes),
       envioShalomProvider.overrideWith(() => envio),
       lectorComprobanteShalomProvider.overrideWithValue(
           (ruta) async => ocr[ruta] ?? const ComprobanteShalom()),
@@ -170,5 +181,30 @@ void main() {
     tanda().marcarEnviada(_e1.orden);
     expect(estado().faltanEnviar, 1);
     expect(estado().filas.first.enviada, isTrue);
+  });
+
+  test('guarda con la venta al día (filas de la hoja recargadas)', () async {
+    // Al abrir Shalom Pro la venta estaba en la fila 2; ahora en la 5.
+    pendientes = [..._venta('V1', 'Ana Pérez', fila: 5).items];
+    c.invalidate(pendientesProvider);
+    await c.read(pendientesProvider.future);
+    await tanda().guardarTodos();
+    expect(envio.guardados.first.filas, [5]);
+  });
+
+  test('cambiar la venta no olvida que la orden está repetida', () async {
+    envio.repetidas.add(_e2.orden);
+    await tanda().guardarTodos();
+    tanda().elegirVenta(_e2.orden, _venta('V3', 'Rosa Díaz'));
+    expect(estado().filas.last.repetida, isNotNull);
+  });
+
+  test('salir mientras lee fotos no rompe nada', () async {
+    final sub = c.listen(tandaShalomProProvider, (_, __) {});
+    final lectura = tanda().agregarFotos(['a']);
+    sub.close();
+    c.dispose(); // la pantalla se cerró
+    await expectLater(lectura, completes);
+    c = ProviderContainer(); // para el tearDown
   });
 }

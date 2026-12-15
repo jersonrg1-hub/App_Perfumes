@@ -37,8 +37,9 @@ typedef Emparejamiento = ({
 
 /// Qué foto va con qué envío. Solo se compara contra [envios] (los de la
 /// tanda), así que basta con poco: orden exacta; si no, a un dígito o los 8
-/// primeros; si no, el código. Gana el primer criterio que deja un solo
-/// envío. Sin un solo envío, o con dos fotos para el mismo, no adivina: la
+/// primeros (si el código leído no dice otra cosa); si no, el código. Gana
+/// el primer criterio que deja un solo envío. Una orden confirmada que no
+/// está en la tanda es de otro envío: no se ubica. Sin un solo envío, o con dos fotos para el mismo, no adivina: la
 /// foto queda sin ubicar.
 Emparejamiento emparejarFotos(
   List<FotoLeida> fotos,
@@ -73,9 +74,20 @@ EnvioShalomPro? _envioDe(ComprobanteShalom l, List<EnvioShalomPro> envios) {
   final orden = l.orden.trim();
   final parcial = l.ordenParcial.trim();
   final codigo = l.codigo.trim().toUpperCase();
-  return (orden.isEmpty ? null : unico((e) => e.orden == orden)) ??
-      (orden.length == 9 ? unico((e) => _aUnDigito(e.orden, orden)) : null) ??
-      (parcial.length == 8 ? unico((e) => e.orden.startsWith(parcial)) : null) ??
+  final exacta = orden.isEmpty ? null : unico((e) => e.orden == orden);
+  if (exacta != null) return exacta;
+  // Las dos lecturas del OCR dieron la misma orden y no está en la tanda:
+  // es el voucher de otro envío (órdenes del mismo día solo difieren en las
+  // últimas cifras), no uno mal leído.
+  if (l.ordenConfirmada && orden.length == 9) return null;
+  // Casi igual solo vale si el código no lo contradice.
+  bool codigoCalza(EnvioShalomPro e) => codigo.length != 4 || e.codigo == codigo;
+  return (orden.length == 9
+          ? unico((e) => _aUnDigito(e.orden, orden) && codigoCalza(e))
+          : null) ??
+      (parcial.length == 8
+          ? unico((e) => e.orden.startsWith(parcial) && codigoCalza(e))
+          : null) ??
       (codigo.length == 4 ? unico((e) => e.codigo == codigo) : null);
 }
 

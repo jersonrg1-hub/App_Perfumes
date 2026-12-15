@@ -397,15 +397,17 @@ String mensajeErrorGuardarShalom(Object e) {
 
 /// Abre el panel "Compartir" de Android con la foto y el mensaje (WhatsApp lo
 /// pone como descripción de la foto). Copia además el mensaje al
-/// portapapeles por si la app elegida no lo toma.
-Future<void> compartirEnvioShalom({
+/// portapapeles por si la app elegida no lo toma. false si la usuaria cerró
+/// el panel sin elegir dónde mandarlo.
+Future<bool> compartirEnvioShalom({
   required String mensaje,
   String? rutaFoto,
 }) async {
   await Clipboard.setData(ClipboardData(text: mensaje));
   final hayFoto = rutaFoto != null && await File(rutaFoto).exists();
-  await SharePlus.instance.share(ShareParams(
+  final r = await SharePlus.instance.share(ShareParams(
     text: mensaje,
     files: hayFoto ? [XFile(rutaFoto, mimeType: 'image/jpeg')] : null,
   ));
+  return r.status != ShareResultStatus.dismissed;
 }

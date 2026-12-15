@@ -44,6 +44,7 @@ class CatalogoState {
 
 class CatalogoNotifier extends Notifier<CatalogoState> {
   static const _pageSize = 50;
+  static const _loadAllPageSize = 500; // máximo que acepta el backend
   static const _invalidarCooldown = Duration(seconds: 10);
 
   DateTime? _ultimaInvalidacion;
@@ -71,7 +72,9 @@ class CatalogoNotifier extends Notifier<CatalogoState> {
     }
   }
 
-  Future<void> loadMore() async {
+  /// [limit] mayor que la página normal lo usa [loadAll] para traer el resto
+  /// del catálogo en un solo request (el backend acepta hasta 500).
+  Future<void> loadMore({int limit = _pageSize}) async {
     if (!state.hasMore || state.isLoadingMore || state.isLoading) return;
     state = state.copyWith(isLoadingMore: true);
     try {
@@ -80,7 +83,7 @@ class CatalogoNotifier extends Notifier<CatalogoState> {
       // un perfume fuera de la primera página podían tardar hasta 6h en
       // reflejarse al armar o convertir una cotización.
       final page = await _repo.getCatalogo(
-        limit:  _pageSize,
+        limit:  limit,
         offset: state.perfumes.length,
         bypassCache: true,
       );
@@ -131,7 +134,9 @@ class CatalogoNotifier extends Notifier<CatalogoState> {
       var total     = page.total;
       while (perfumes.length < cantidadPrevia && hasMore) {
         final next = await _repo.getCatalogo(
-          limit: _pageSize, offset: perfumes.length, bypassCache: true,
+          limit: (cantidadPrevia - perfumes.length).clamp(1, _loadAllPageSize),
+          offset: perfumes.length,
+          bypassCache: true,
         );
         perfumes = [...perfumes, ...next.items];
         hasMore  = next.hasMore;
@@ -181,7 +186,9 @@ class CatalogoNotifier extends Notifier<CatalogoState> {
         await Future.delayed(const Duration(milliseconds: 50));
         continue;
       }
-      await loadMore();
+      // Resto en un solo request: con páginas de 50 eran 2-3 viajes en
+      // serie antes de poder mostrar Histórico/Pendientes.
+      await loadMore(limit: _loadAllPageSize);
     }
   }
 }

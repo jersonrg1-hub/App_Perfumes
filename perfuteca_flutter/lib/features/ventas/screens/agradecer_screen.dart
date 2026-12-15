@@ -355,10 +355,18 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      '#${orden.idCompra} · ${_fechaCorta(orden.fecha)}'
-                      '${orden.celular != null ? ' · ${orden.celular}' : ''}',
-                      style: AppTextStyles.bodySmall,
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '#${orden.idCompra} · ${_fechaCorta(orden.fecha)}',
+                          style: AppTextStyles.bodySmall,
+                        ),
+                        if (orden.celular?.trim().isNotEmpty ?? false) ...[
+                          const Text(' · ', style: AppTextStyles.bodySmall),
+                          _CelularWhatsApp(celular: orden.celular!.trim()),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     Wrap(
@@ -459,6 +467,44 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Celular tocable: abre el chat en WhatsApp Business sin texto precargado.
+/// No marca nada — solo para escribirle o revisar la conversación.
+class _CelularWhatsApp extends StatelessWidget {
+  const _CelularWhatsApp({required this.celular});
+  final String celular;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        abrirWhatsAppBusiness(celular: celular, mensaje: '');
+      },
+      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs / 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.chat_rounded,
+                size: 12, color: AppColors.whatsappDark),
+            const SizedBox(width: AppSpacing.xs / 2),
+            Text(
+              celular,
+              style: AppTextStyles.bodySmall.copyWith(
+                color: AppColors.whatsappDark,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.underline,
+                decorationColor: AppColors.whatsappDark,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

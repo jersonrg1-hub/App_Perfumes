@@ -53,9 +53,10 @@ Future<void> abrirWhatsAppBusiness({
   String? alias,
   required String mensaje,
 }) async {
-  final texto = Uri.encodeComponent(mensaje);
   final destino = resolverDestinoWhatsApp(celular: celular, alias: alias);
-  final url = 'https://wa.me/${Uri.encodeComponent(destino)}?text=$texto';
+  // Mensaje vacío: solo abre el chat, sin texto precargado.
+  final query = mensaje.isEmpty ? '' : '?text=${Uri.encodeComponent(mensaje)}';
+  final url = 'https://wa.me/${Uri.encodeComponent(destino)}$query';
 
   try {
     final intent = AndroidIntent(

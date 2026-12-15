@@ -652,5 +652,28 @@ void main() {
       expect(m, contains('Clave: 4821'));
       expect(m, endsWith('¡Gracias por tu compra! 💜'));
     });
+
+    test('la agencia de Shalom Pro reemplaza a la guardada', () {
+      final m = mensajeShalom(
+        orden: _orden('V448', 'Ana Lucía Salazar', 'Cañete San Vicente'),
+        nroOrden: '100000001',
+        codigo: 'K7PX',
+        clave: '4821',
+        agencia: 'Av Uno — Comas, Lima',
+      );
+      expect(m, contains('📍 Agencia: Av Uno — Comas, Lima'));
+      expect(m, isNot(contains('Cañete')));
+    });
+
+    test('agencia vacía: usa la guardada', () {
+      final m = mensajeShalom(
+        orden: _orden('V448', 'Ana Lucía Salazar', 'Cañete San Vicente'),
+        nroOrden: '100000001',
+        codigo: 'K7PX',
+        clave: '4821',
+        agencia: '  ',
+      );
+      expect(m, contains('Agencia: Cañete San Vicente'));
+    });
   });
 }

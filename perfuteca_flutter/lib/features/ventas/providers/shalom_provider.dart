@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:perfuteca/core/errors/app_exception.dart';
 import 'package:perfuteca/core/utils/comprobante_shalom.dart';
 import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
@@ -384,17 +385,29 @@ class EnvioShalomNotifier extends Notifier<void> {
 final envioShalomProvider =
     NotifierProvider<EnvioShalomNotifier, void>(EnvioShalomNotifier.new);
 
+/// Qué decirle a la usuaria si [EnvioShalomNotifier.guardar] falla.
+String mensajeErrorGuardarShalom(Object e) {
+  if (e is ServerException && e.statusCode == 409) {
+    return 'Esta venta cambió en la hoja. Cierra, recarga Pendientes '
+        'e intenta de nuevo.';
+  }
+  if (e is NetworkException) return e.message;
+  return 'No se pudieron guardar los datos. Intenta de nuevo.';
+}
+
 /// Abre el panel "Compartir" de Android con la foto y el mensaje (WhatsApp lo
 /// pone como descripción de la foto). Copia además el mensaje al
-/// portapapeles por si la app elegida no lo toma.
-Future<void> compartirEnvioShalom({
+/// portapapeles por si la app elegida no lo toma. false si la usuaria cerró
+/// el panel sin elegir dónde mandarlo.
+Future<bool> compartirEnvioShalom({
   required String mensaje,
   String? rutaFoto,
 }) async {
   await Clipboard.setData(ClipboardData(text: mensaje));
   final hayFoto = rutaFoto != null && await File(rutaFoto).exists();
-  await SharePlus.instance.share(ShareParams(
+  final r = await SharePlus.instance.share(ShareParams(
     text: mensaje,
     files: hayFoto ? [XFile(rutaFoto, mimeType: 'image/jpeg')] : null,
   ));
+  return r.status != ShareResultStatus.dismissed;
 }

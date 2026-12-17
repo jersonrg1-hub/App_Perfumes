@@ -32,6 +32,26 @@ Map<String, List<OrdenAgrupada>> _agruparPorFecha(List<VentaResponse> ventas) {
   return porFecha;
 }
 
+/// Etiqueta del encabezado de día: "Hoy", "Ayer", "lun 15 dic" y, si es de
+/// otro año, "lun 15 dic 2025". [hoy] es la fecha actual (hora Perú).
+String etiquetaFechaHistorial(String raw, DateTime hoy) {
+  final dt = DateTime.tryParse(raw);
+  if (dt == null) return raw;
+  final dia = DateTime(dt.year, dt.month, dt.day);
+  final base = DateTime(hoy.year, hoy.month, hoy.day);
+  final diff = base.difference(dia).inDays;
+  if (diff == 0) return 'Hoy';
+  if (diff == 1) return 'Ayer';
+  final patron = dia.year == base.year ? 'EEE d MMM' : 'EEE d MMM y';
+  // Algunas versiones de CLDR ponen punto en las abreviaturas ("dic.").
+  return DateFormat(patron, 'es').format(dia).replaceAll('.', '');
+}
+
+/// Total cobrado del día: las órdenes anuladas no suman.
+double totalDiaHistorial(List<OrdenAgrupada> ordenes) => ordenes
+    .where((o) => o.estado?.toLowerCase() != 'anulado')
+    .fold(0.0, (s, o) => s + o.total);
+
 // ── Pantalla ──────────────────────────────────────────────────────────────────
 
 enum _FiltroFecha { todo, hoy, semana, mes }
@@ -272,17 +292,9 @@ class _ListaHistorial extends StatelessWidget {
   final bool isLoadingMore;
   final bool hasMore;
 
-  String _formatFecha(String raw) {
-    try {
-      final dt = DateTime.parse(raw);
-      return DateFormat('dd/MM/yyyy').format(dt);
-    } catch (_) {
-      return raw;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final hoy = nowPeru();
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView.builder(
@@ -307,13 +319,13 @@ class _ListaHistorial extends StatelessWidget {
           }
           final fecha = fechas[i];
           final ordenes = porFecha[fecha]!;
-          final totalDia = ordenes.fold(0.0, (s, o) => s + o.total);
+          final totalDia = totalDiaHistorial(ordenes);
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _FechaHeader(
-                label: _formatFecha(fecha),
+                label: etiquetaFechaHistorial(fecha, hoy),
                 cantidad: ordenes.length,
                 total: totalDia,
               ),

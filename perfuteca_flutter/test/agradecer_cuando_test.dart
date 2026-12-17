@@ -24,8 +24,8 @@ OrdenAgrupada _orden({
       ),
     ]);
 
-EnvioShalomPro _envio(String orden) =>
-    EnvioShalomPro(orden: orden, codigo: 'AB12');
+EnvioShalomPro _envio(String orden, [String codigo = 'ZZ99']) =>
+    EnvioShalomPro(orden: orden, codigo: codigo);
 
 void main() {
   group('diaAgradecerMotorizado sin fecha de entrega (regla por venta)', () {
@@ -113,7 +113,11 @@ void main() {
   });
 
   group('revisarRecogidos', () {
-    const ordenes = {'100000001', '100000002', '100000003'};
+    const ordenes = {
+      '100000001': 'AAA1',
+      '100000002': 'AAA2',
+      '100000003': 'AAA3',
+    };
 
     test('separa recogidas (no están) y en camino (sí están)', () {
       final r = revisarRecogidos(
@@ -140,6 +144,25 @@ void main() {
     test('sesión cerrada: error, no marca nada', () {
       final r = revisarRecogidos(const LecturaShalomPro(sesionCerrada: true),
           ordenes: ordenes);
+      expect(r.ok, isFalse);
+      expect(r.recogidas, isEmpty);
+    });
+
+    test('orden guardada con un dígito mal pero mismo código: en camino', () {
+      final r = revisarRecogidos(
+        LecturaShalomPro(
+            envios: [_envio('100000009', 'AAA1')], filas: 1, total: 1),
+        ordenes: ordenes,
+      );
+      expect(r.enCamino, {'100000001'});
+      expect(r.recogidas, {'100000002', '100000003'});
+    });
+
+    test('fila de la página sin leer (orden o código): error', () {
+      final r = revisarRecogidos(
+        LecturaShalomPro(envios: [_envio('100000001')], filas: 2),
+        ordenes: ordenes,
+      );
       expect(r.ok, isFalse);
       expect(r.recogidas, isEmpty);
     });
@@ -177,7 +200,7 @@ void main() {
           revisarRecogidos(const LecturaShalomPro(total: 0), ordenes: ordenes);
       expect(r.ok, isTrue);
       expect(r.requiereConfirmar, isTrue);
-      expect(r.recogidas, ordenes);
+      expect(r.recogidas, ordenes.keys.toSet());
     });
   });
 

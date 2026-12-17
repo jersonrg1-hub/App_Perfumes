@@ -131,13 +131,16 @@ class ResultadoRevisionShalom {
   bool get ok => error == null;
 }
 
-/// Decide qué [ordenes] (Nro. de orden de las Shalom por agradecer) ya se
-/// recogieron según la lectura de Seguimiento de envíos. Como "no está en la
-/// página" significa recogida, cualquier lectura dudosa da [error] y no marca
-/// nada: nunca se da por recogido algo por un fallo de lectura.
+/// Decide cuáles de [ordenes] (Nro. de orden → código guardado, de las
+/// Shalom por agradecer) ya se recogieron según la lectura de Seguimiento de
+/// envíos. Una orden sigue en camino si su Nro. de orden O su código aparecen
+/// en la página: así una orden guardada con un dígito mal leído (escaneo del
+/// comprobante) no se da por recogida solo porque no coincide. Como "no está
+/// en la página" significa recogida, cualquier lectura dudosa da [error] y no
+/// marca nada: nunca se da por recogido algo por un fallo de lectura.
 ResultadoRevisionShalom revisarRecogidos(
   LecturaShalomPro lectura, {
-  required Set<String> ordenes,
+  required Map<String, String?> ordenes,
   bool fallo = false,
   bool enSeguimiento = true,
 }) {
@@ -153,25 +156,41 @@ ResultadoRevisionShalom revisarRecogidos(
     return error('Abre "Seguimiento de envíos" (botón del camión arriba) y '
         'vuelve a tocar "Revisar envíos".');
   }
-  if (lectura.filas > 0 && lectura.envios.isEmpty) {
-    return error('Vi ${lectura.filas} envíos pero no pude leer su orden: '
-        'Shalom cambió su página. No marqué nada.');
+  // Cada fila de la página debe dar un envío válido: si alguna no se pudo
+  // leer, su orden "faltaría" y se daría por recogida sin estarlo.
+  if (lectura.filas > lectura.envios.length) {
+    return error(lectura.envios.isEmpty
+        ? 'Vi ${lectura.filas} envíos pero no pude leer su orden: Shalom '
+            'cambió su página. No marqué nada.'
+        : 'No pude leer ${lectura.filas - lectura.envios.length} de los '
+            '${lectura.filas} envíos de la página. No marqué nada; recarga y '
+            'vuelve a intentar.');
   }
   final total = lectura.total;
   if (total != null && total > lectura.envios.length) {
     return error('Shalom dice que tienes $total envíos en camino pero solo '
-        'pude leer ${lectura.envios.length}. No marqué nada; recarga la '
-        'página y vuelve a intentar.');
+        'pude leer ${lectura.envios.length}. Elige "Todos" arriba en la '
+        'página y vuelve a tocar "Revisar envíos". No marqué nada.');
   }
   if (lectura.envios.isEmpty) {
     return ResultadoRevisionShalom(
-      recogidas: {...ordenes},
+      recogidas: {...ordenes.keys},
       requiereConfirmar: true,
     );
   }
   final leidas = {for (final e in lectura.envios) e.orden};
+  final codigos = {for (final e in lectura.envios) e.codigo.toUpperCase()};
+  bool enPagina(MapEntry<String, String?> o) =>
+      leidas.contains(o.key) ||
+      codigos.contains((o.value ?? '').trim().toUpperCase());
   return ResultadoRevisionShalom(
-    recogidas: ordenes.difference(leidas),
-    enCamino: ordenes.intersection(leidas),
+    recogidas: {
+      for (final o in ordenes.entries)
+        if (!enPagina(o)) o.key,
+    },
+    enCamino: {
+      for (final o in ordenes.entries)
+        if (enPagina(o)) o.key,
+    },
   );
 }

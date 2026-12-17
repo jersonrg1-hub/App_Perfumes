@@ -34,11 +34,11 @@ Future<void> traerDeShalomPro(BuildContext context) async {
 }
 
 /// Abre Shalom Pro para revisar en Seguimiento de envíos cuáles de
-/// [ordenes] (Shalom por agradecer) ya recogió el cliente. Null si la
-/// usuaria cerró sin revisar.
+/// [ordenes] (Nro. de orden → código, Shalom por agradecer) ya recogió el
+/// cliente. Null si la usuaria cerró sin revisar.
 Future<ResultadoRevisionShalom?> revisarEnShalomPro(
   BuildContext context,
-  Set<String> ordenes,
+  Map<String, String?> ordenes,
 ) =>
     Navigator.of(context).push<ResultadoRevisionShalom>(
       MaterialPageRoute(
@@ -51,7 +51,7 @@ class ShalomProScreen extends ConsumerStatefulWidget {
 
   /// Modo revisión (Agradecer): solo lee las órdenes de Seguimiento, sin
   /// "Ver detalle" ni propuestas, y devuelve un [ResultadoRevisionShalom].
-  final Set<String>? revisarOrdenes;
+  final Map<String, String?>? revisarOrdenes;
 
   @override
   ConsumerState<ShalomProScreen> createState() => _ShalomProScreenState();

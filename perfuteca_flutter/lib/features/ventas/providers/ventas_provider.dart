@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/agradecer_cuando.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
@@ -171,6 +173,19 @@ final agradecimientoRemovidosProvider =
 /// Hora actual; en tests se reemplaza para fijar "hoy".
 final relojProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
+/// "Ahora", recalculado solo al pasar la medianoche: con la app abierta de un
+/// día para otro, lo que ya toca agradecer aparece sin tener que refrescar.
+final hoyProvider = Provider<DateTime>((ref) {
+  final ahora = ref.watch(relojProvider)();
+  final manana = DateTime(ahora.year, ahora.month, ahora.day + 1);
+  final t = Timer(
+    manana.difference(ahora) + const Duration(seconds: 1),
+    ref.invalidateSelf,
+  );
+  ref.onDispose(t.cancel);
+  return ahora;
+});
+
 /// Órdenes por agradecer ya agrupadas, sin las ocultadas optimistamente y
 /// ordenadas de más reciente a más antigua, más las vencidas (para el
 /// banner "omitir vencidas"), la separación por tipo de envío (selector
@@ -191,7 +206,7 @@ final agradecerOrdenesProvider = Provider<
     final removidos = ref.watch(agradecimientoRemovidosProvider);
     final revision =
         ref.watch(revisionShalomProvider).valueOrNull ?? const RevisionShalom();
-    final hoy = ref.watch(relojProvider)();
+    final hoy = ref.watch(hoyProvider);
     return ref.watch(porAgradecerProvider).whenData((ventas) {
       final ordenes = agruparOrdenes(ventas)
           .where((o) => !removidos.contains(o.idCompra))

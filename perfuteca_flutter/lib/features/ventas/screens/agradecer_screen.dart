@@ -54,7 +54,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final ordenes = {
       for (final o in shalom)
-        if (tieneOrdenShalom(o)) claveShalom(o),
+        if (tieneOrdenShalom(o)) claveShalom(o): o.shalomCodigo,
     };
     if (ordenes.isEmpty) {
       messenger.showSnackBar(const SnackBar(
@@ -186,7 +186,15 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
 
         // Separadas como en Pendientes: Motorizado / Shalom (/ Otros).
         final grupos = porEnvio.grupos;
-        final grupo = porEnvio.activo(ref.watch(grupoAgradecerElegidoProvider));
+        // Sin elección: el primer grupo con algo para hoy (si no hay, el
+        // primero con pedidos).
+        final elegido = ref.watch(grupoAgradecerElegidoProvider);
+        final grupo = elegido == null
+            ? grupos.firstWhere(
+                (g) => porEnvio.de(g).any(listo),
+                orElse: () => porEnvio.activo(null),
+              )
+            : porEnvio.activo(elegido);
         final delGrupo = porEnvio.de(grupo);
         final paraHoy = delGrupo.where(listo).toList();
         // Más adelante: primero las que tocan antes.
@@ -234,7 +242,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
                   key: ValueKey('espera-${o.idCompra}'),
                   orden: o,
                   espera: espera[o.idCompra]!,
-                  hoy: ref.read(relojProvider)(),
+                  hoy: ref.watch(hoyProvider),
                   onRecogido: () => _marcarRecogido(o, delGrupo),
                 ),
           ],

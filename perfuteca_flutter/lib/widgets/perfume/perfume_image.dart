@@ -38,15 +38,18 @@ class PerfumeImage extends StatelessWidget {
     final fullUrl = imageUrl != null ? '${Env.baseUrl}$imageUrl' : null;
 
     final child = fullUrl != null
-        ? CachedNetworkImage(
-            imageUrl:     fullUrl,
-            cacheManager: _imageCacheManager,
-            width:  width,
-            height: height,
-            fit:    fit,
-            placeholder: (_, __) => _Shimmer(width: width, height: height),
-            errorWidget: (_, __, ___) =>
-                _Placeholder(width: width, height: height, marca: marca),
+        ? LayoutBuilder(
+            builder: (context, constraints) => CachedNetworkImage(
+              imageUrl:     fullUrl,
+              cacheManager: _imageCacheManager,
+              width:  width,
+              height: height,
+              fit:    fit,
+              memCacheWidth: _anchoDecodificado(context, constraints),
+              placeholder: (_, __) => _Shimmer(width: width, height: height),
+              errorWidget: (_, __, ___) =>
+                  _Placeholder(width: width, height: height, marca: marca),
+            ),
           )
         : _Placeholder(width: width, height: height, marca: marca);
 
@@ -54,6 +57,19 @@ class PerfumeImage extends StatelessWidget {
       return ClipRRect(borderRadius: borderRadius!, child: child);
     }
     return child;
+  }
+
+  /// Ancho en píxeles al que se decodifica la foto: el tamaño real del cuadro
+  /// en pantalla, no el de la foto original (que puede tener miles de px).
+  /// Se usa el lado mayor del cuadro como ancho para que, con BoxFit.cover,
+  /// fotos verticales o cuadradas nunca queden borrosas.
+  int? _anchoDecodificado(BuildContext context, BoxConstraints constraints) {
+    final ancho = width != null && width!.isFinite ? width! : constraints.maxWidth;
+    final alto  = height != null && height!.isFinite ? height! : constraints.maxHeight;
+    final lados = [ancho, alto].where((l) => l.isFinite && l > 0);
+    if (lados.isEmpty) return null;
+    final ladoMayor = lados.reduce((a, b) => a > b ? a : b);
+    return (ladoMayor * MediaQuery.devicePixelRatioOf(context)).round();
   }
 }
 

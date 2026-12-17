@@ -1,10 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/utils/agradecer_cuando.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
+import 'package:perfuteca/features/ventas/providers/agradecer_shalom_provider.dart';
+import 'package:perfuteca/models/grupo_envio.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/venta.dart';
 import 'package:perfuteca/repositories/ventas_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+export 'package:perfuteca/models/grupo_envio.dart';
 
 // ── Historial de ventas (paginado, siempre fresco) ────────────────────────────
 
@@ -163,20 +168,30 @@ final porAgradecerProvider = FutureProvider<List<VentaResponse>>((ref) {
 final agradecimientoRemovidosProvider =
     StateProvider<Set<String>>((ref) => const {});
 
+/// Hora actual; en tests se reemplaza para fijar "hoy".
+final relojProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
 /// Órdenes por agradecer ya agrupadas, sin las ocultadas optimistamente y
 /// ordenadas de más reciente a más antigua, más las vencidas (para el
-/// banner "omitir vencidas") y la separación por tipo de envío (selector
-/// Motorizado/Shalom). Se calcula una vez por cambio de datos en vez de en
-/// cada build de AgradecerScreen. Mantiene loading/error del origen.
+/// banner "omitir vencidas"), la separación por tipo de envío (selector
+/// Motorizado/Shalom) y si cada orden se puede agradecer hoy ([espera], por
+/// idCompra: Motorizado desde el día siguiente a la entrega, Shalom cuando
+/// ya no está en Seguimiento de Shalom Pro). Se calcula una vez por cambio
+/// de datos en vez de en cada build de AgradecerScreen. Mantiene
+/// loading/error del origen.
 final agradecerOrdenesProvider = Provider<
     AsyncValue<
         ({
           List<OrdenAgrupada> ordenes,
           List<OrdenAgrupada> vencidas,
           OrdenesPorEnvio porEnvio,
+          Map<String, Espera> espera,
         })>>(
   (ref) {
     final removidos = ref.watch(agradecimientoRemovidosProvider);
+    final revision =
+        ref.watch(revisionShalomProvider).valueOrNull ?? const RevisionShalom();
+    final hoy = ref.watch(relojProvider)();
     return ref.watch(porAgradecerProvider).whenData((ventas) {
       final ordenes = agruparOrdenes(ventas)
           .where((o) => !removidos.contains(o.idCompra))
@@ -190,10 +205,30 @@ final agradecerOrdenesProvider = Provider<
         ordenes: ordenes,
         vencidas: vencidas,
         porEnvio: OrdenesPorEnvio.de(ordenes),
+        espera: {
+          for (final o in ordenes)
+            o.idCompra: esperaAgradecer(
+              o,
+              hoy: hoy,
+              recogidas: revision.recogidas,
+              enCamino: revision.enCamino,
+            ),
+        },
       );
     });
   },
 );
+
+/// Cuántas órdenes se pueden agradecer hoy (badge de la pestaña).
+final agradecerHoyConteoProvider = Provider<int>((ref) =>
+    ref
+        .watch(agradecerOrdenesProvider)
+        .valueOrNull
+        ?.espera
+        .values
+        .where((e) => e.tipo == EsperaAgradecer.listo)
+        .length ??
+    0);
 
 /// Grupo elegido en Agradecer. Solo en memoria (a diferencia de Pendientes):
 /// null = el primero con órdenes.
@@ -247,24 +282,6 @@ final agradecimientoProvider =
 /// que el API confirme. Se limpia al refrescar.
 final pendientesRemovidosProvider =
     StateProvider<Set<String>>((ref) => const {});
-
-/// Grupo de envío para separar pendientes. [otros] cubre órdenes sin tipo de
-/// envío o con un valor distinto a Shalom/Motorizado, así ninguna se pierde.
-enum GrupoEnvio {
-  motorizado('Motorizado'),
-  shalom('Shalom'),
-  otros('Otros');
-
-  const GrupoEnvio(this.label);
-  final String label;
-
-  static GrupoEnvio de(String? tipoEnvio) {
-    final t = (tipoEnvio ?? '').trim().toLowerCase();
-    if (t.contains('shalom')) return GrupoEnvio.shalom;
-    if (t.contains('motor')) return GrupoEnvio.motorizado;
-    return GrupoEnvio.otros;
-  }
-}
 
 /// Órdenes separadas por tipo de envío (Pendientes y Agradecer).
 class OrdenesPorEnvio {

@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:perfuteca/core/utils/agradecer_cuando.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
+import 'package:perfuteca/features/ventas/providers/agradecer_shalom_provider.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
 import 'package:perfuteca/models/venta.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 String _haceDias(int n) => DateTime.now()
     .subtract(Duration(days: n))
@@ -10,6 +13,8 @@ String _haceDias(int n) => DateTime.now()
     .substring(0, 10);
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   test('agrupa, excluye removidos, ordena reciente primero y marca vencidas',
       () async {
     final ventas = [
@@ -71,5 +76,53 @@ void main() {
     expect(shalom.first.shalomOrden, '123');
     expect(shalom.first.shalomCodigo, 'AB1');
     expect(porEnvio.grupos, [GrupoEnvio.motorizado, GrupoEnvio.shalom]);
+  });
+
+  test('espera por orden y badge cuenta solo las de hoy', () async {
+    const ventas = [
+      // Entregado al motorizado el jueves 17 → se agradece desde el 18.
+      VentaResponse(
+          idCompra: 'M1',
+          fecha: '2026-12-16',
+          fechaEntregado: '2026-12-17',
+          filaSheet: 2,
+          tipoEnvio: 'Motorizado'),
+      // Entregado el martes 15 → listo el 17.
+      VentaResponse(
+          idCompra: 'M2',
+          fecha: '2026-12-14',
+          fechaEntregado: '2026-12-15',
+          filaSheet: 3,
+          tipoEnvio: 'Motorizado'),
+      VentaResponse(
+          idCompra: 'S1',
+          fecha: '2026-12-15',
+          filaSheet: 4,
+          tipoEnvio: 'Shalom',
+          shalomOrden: '100000001'),
+    ];
+    final container = ProviderContainer(overrides: [
+      porAgradecerProvider.overrideWith((ref) async => ventas),
+      relojProvider.overrideWithValue(() => DateTime(2026, 12, 17, 18)),
+    ]);
+    addTearDown(container.dispose);
+    container.listen(agradecerOrdenesProvider, (_, __) {});
+    await container.read(porAgradecerProvider.future);
+    await container.read(revisionShalomProvider.future);
+
+    var espera = container.read(agradecerOrdenesProvider).requireValue.espera;
+    expect(espera['M1']!.tipo, EsperaAgradecer.desde);
+    expect(espera['M1']!.desde, DateTime(2026, 12, 18));
+    expect(espera['M2']!.tipo, EsperaAgradecer.listo);
+    expect(espera['S1']!.tipo, EsperaAgradecer.sinRevisar);
+    expect(container.read(agradecerHoyConteoProvider), 1);
+
+    await container.read(revisionShalomProvider.notifier).aplicar(
+      const ResultadoRevisionShalom(recogidas: {'100000001'}),
+      vigentes: {'100000001'},
+    );
+    espera = container.read(agradecerOrdenesProvider).requireValue.espera;
+    expect(espera['S1']!.tipo, EsperaAgradecer.listo);
+    expect(container.read(agradecerHoyConteoProvider), 2);
   });
 }

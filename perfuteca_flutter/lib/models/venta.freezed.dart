@@ -56,7 +56,9 @@ mixin _$VentaResponse {
   @JsonKey(name: 'shalom_codigo', fromJson: _toStrNullable)
   String? get shalomCodigo => throw _privateConstructorUsedError;
   @JsonKey(name: 'shalom_clave', fromJson: _toStrNullable)
-  String? get shalomClave =>
+  String? get shalomClave => throw _privateConstructorUsedError;
+  @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable)
+  String? get fechaEntregado =>
       throw _privateConstructorUsedError; // Solo viene en GET /ventas/por-agradecer: compras distintas del cliente.
   @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)
   int? get comprasCliente => throw _privateConstructorUsedError;
@@ -101,6 +103,8 @@ abstract class $VentaResponseCopyWith<$Res> {
       String? shalomCodigo,
       @JsonKey(name: 'shalom_clave', fromJson: _toStrNullable)
       String? shalomClave,
+      @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable)
+      String? fechaEntregado,
       @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)
       int? comprasCliente});
 }
@@ -138,6 +142,7 @@ class _$VentaResponseCopyWithImpl<$Res, $Val extends VentaResponse>
     Object? shalomOrden = freezed,
     Object? shalomCodigo = freezed,
     Object? shalomClave = freezed,
+    Object? fechaEntregado = freezed,
     Object? comprasCliente = freezed,
   }) {
     return _then(_value.copyWith(
@@ -213,6 +218,10 @@ class _$VentaResponseCopyWithImpl<$Res, $Val extends VentaResponse>
           ? _value.shalomClave
           : shalomClave // ignore: cast_nullable_to_non_nullable
               as String?,
+      fechaEntregado: freezed == fechaEntregado
+          ? _value.fechaEntregado
+          : fechaEntregado // ignore: cast_nullable_to_non_nullable
+              as String?,
       comprasCliente: freezed == comprasCliente
           ? _value.comprasCliente
           : comprasCliente // ignore: cast_nullable_to_non_nullable
@@ -253,6 +262,8 @@ abstract class _$$VentaResponseImplCopyWith<$Res>
       String? shalomCodigo,
       @JsonKey(name: 'shalom_clave', fromJson: _toStrNullable)
       String? shalomClave,
+      @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable)
+      String? fechaEntregado,
       @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)
       int? comprasCliente});
 }
@@ -288,6 +299,7 @@ class __$$VentaResponseImplCopyWithImpl<$Res>
     Object? shalomOrden = freezed,
     Object? shalomCodigo = freezed,
     Object? shalomClave = freezed,
+    Object? fechaEntregado = freezed,
     Object? comprasCliente = freezed,
   }) {
     return _then(_$VentaResponseImpl(
@@ -363,6 +375,10 @@ class __$$VentaResponseImplCopyWithImpl<$Res>
           ? _value.shalomClave
           : shalomClave // ignore: cast_nullable_to_non_nullable
               as String?,
+      fechaEntregado: freezed == fechaEntregado
+          ? _value.fechaEntregado
+          : fechaEntregado // ignore: cast_nullable_to_non_nullable
+              as String?,
       comprasCliente: freezed == comprasCliente
           ? _value.comprasCliente
           : comprasCliente // ignore: cast_nullable_to_non_nullable
@@ -395,6 +411,7 @@ class _$VentaResponseImpl implements _VentaResponse {
       @JsonKey(name: 'shalom_codigo', fromJson: _toStrNullable)
       this.shalomCodigo,
       @JsonKey(name: 'shalom_clave', fromJson: _toStrNullable) this.shalomClave,
+      @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable) this.fechaEntregado,
       @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)
       this.comprasCliente});
 
@@ -456,6 +473,9 @@ class _$VentaResponseImpl implements _VentaResponse {
   @override
   @JsonKey(name: 'shalom_clave', fromJson: _toStrNullable)
   final String? shalomClave;
+  @override
+  @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable)
+  final String? fechaEntregado;
 // Solo viene en GET /ventas/por-agradecer: compras distintas del cliente.
   @override
   @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)
@@ -463,7 +483,7 @@ class _$VentaResponseImpl implements _VentaResponse {
 
   @override
   String toString() {
-    return 'VentaResponse(idCompra: $idCompra, filaSheet: $filaSheet, fecha: $fecha, comprador: $comprador, celular: $celular, idPerfume: $idPerfume, mlVendido: $mlVendido, precioCobrado: $precioCobrado, metodoPago: $metodoPago, tipoEnvio: $tipoEnvio, direccion: $direccion, distrito: $distrito, estado: $estado, alias: $alias, agradecido: $agradecido, shalomOrden: $shalomOrden, shalomCodigo: $shalomCodigo, shalomClave: $shalomClave, comprasCliente: $comprasCliente)';
+    return 'VentaResponse(idCompra: $idCompra, filaSheet: $filaSheet, fecha: $fecha, comprador: $comprador, celular: $celular, idPerfume: $idPerfume, mlVendido: $mlVendido, precioCobrado: $precioCobrado, metodoPago: $metodoPago, tipoEnvio: $tipoEnvio, direccion: $direccion, distrito: $distrito, estado: $estado, alias: $alias, agradecido: $agradecido, shalomOrden: $shalomOrden, shalomCodigo: $shalomCodigo, shalomClave: $shalomClave, fechaEntregado: $fechaEntregado, comprasCliente: $comprasCliente)';
   }
 
   @override
@@ -503,6 +523,8 @@ class _$VentaResponseImpl implements _VentaResponse {
                 other.shalomCodigo == shalomCodigo) &&
             (identical(other.shalomClave, shalomClave) ||
                 other.shalomClave == shalomClave) &&
+            (identical(other.fechaEntregado, fechaEntregado) ||
+                other.fechaEntregado == fechaEntregado) &&
             (identical(other.comprasCliente, comprasCliente) ||
                 other.comprasCliente == comprasCliente));
   }
@@ -529,6 +551,7 @@ class _$VentaResponseImpl implements _VentaResponse {
         shalomOrden,
         shalomCodigo,
         shalomClave,
+        fechaEntregado,
         comprasCliente
       ]);
 
@@ -576,6 +599,8 @@ abstract class _VentaResponse implements VentaResponse {
       final String? shalomCodigo,
       @JsonKey(name: 'shalom_clave', fromJson: _toStrNullable)
       final String? shalomClave,
+      @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable)
+      final String? fechaEntregado,
       @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)
       final int? comprasCliente}) = _$VentaResponseImpl;
 
@@ -636,8 +661,11 @@ abstract class _VentaResponse implements VentaResponse {
   String? get shalomCodigo;
   @override
   @JsonKey(name: 'shalom_clave', fromJson: _toStrNullable)
+  String? get shalomClave;
+  @override
+  @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable)
   String?
-      get shalomClave; // Solo viene en GET /ventas/por-agradecer: compras distintas del cliente.
+      get fechaEntregado; // Solo viene en GET /ventas/por-agradecer: compras distintas del cliente.
   @override
   @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)
   int? get comprasCliente;

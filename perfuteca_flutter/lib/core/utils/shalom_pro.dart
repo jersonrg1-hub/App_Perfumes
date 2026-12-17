@@ -108,6 +108,7 @@ class LecturaShalomPro {
     this.filas = 0,
     this.sesionCerrada = false,
     this.conDetalle = 0,
+    this.total,
   });
 
   final List<EnvioShalomPro> envios;
@@ -121,6 +122,10 @@ class LecturaShalomPro {
 
   /// Envíos a los que se pudo abrir "Ver detalle" (celular y destino).
   final int conDetalle;
+
+  /// Suma de los contadores de la página ("En origen(0)", "En transito(1)"…):
+  /// cuántos envíos dice Shalom que hay. Null si no se encontraron.
+  final int? total;
 }
 
 /// Interpreta el JSON de [jsLeerShalomPro]: `{sesion, filas, envios: [...]}`
@@ -137,15 +142,18 @@ LecturaShalomPro lecturaDeShalomPro(String? json) {
   final Object? lista;
   var filas = 0;
   var sesionCerrada = false;
+  int? total;
   if (datos is Map) {
     lista = datos['envios'];
     filas = datos['filas'] is int ? datos['filas'] as int : 0;
     sesionCerrada = datos['sesion'] == false;
+    total = datos['total'] is int ? datos['total'] as int : null;
   } else {
     lista = datos;
   }
   if (lista is! List) {
-    return LecturaShalomPro(filas: filas, sesionCerrada: sesionCerrada);
+    return LecturaShalomPro(
+        filas: filas, sesionCerrada: sesionCerrada, total: total);
   }
   if (datos is List) filas = lista.length;
 
@@ -177,6 +185,7 @@ LecturaShalomPro lecturaDeShalomPro(String? json) {
     filas: filas,
     sesionCerrada: sesionCerrada,
     conDetalle: conDetalle,
+    total: total,
   );
 }
 
@@ -296,8 +305,12 @@ Set<String> ordenesYaGuardadas(
 /// tiempo se va en los envíos nuevos. Avisa el avance por
 /// [handlerProgresoShalomPro].
 ///
-/// Devuelve `{sesion, vista, filas, envios: [{estado, orden, codigo, nombre,
-/// dni, fecha, celular, destino}]}`. Para `callAsyncJavaScript`: el cuerpo de
+/// Argumento `sinDetalle` (opcional, true): no abre ningún "Ver detalle"
+/// (revisión de Agradecer: solo hacen falta las órdenes).
+///
+/// Devuelve `{sesion, vista, filas, total, envios: [{estado, orden, codigo,
+/// nombre, dni, fecha, celular, destino}]}`; `total` = suma de los
+/// contadores "En origen(n)", "En transito(n)"… de la página, o null. Para `callAsyncJavaScript`: el cuerpo de
 /// una función async. Nunca rellena orden o código con texto suelto de la
 /// página: si no los encuentra en su sitio, ese envío no sale.
 const jsLeerShalomPro = r'''
@@ -310,6 +323,7 @@ const pideSesion = () => !!document.querySelector('input[type="password"]');
 // La orden de 9 dígitos de un texto como "N° Orden: 123456789".
 const nueve = (t) => ((t || '').replace(/\s/g, '').match(/(?<!\d)\d{9}(?!\d)/) || [''])[0];
 const yaGuardadas = new Set(typeof saltar !== 'undefined' && Array.isArray(saltar) ? saltar : []);
+const soloLista = typeof sinDetalle !== 'undefined' && !!sinDetalle;
 // Una sola lectura a la vez: si la app empieza otra (o corta esta por
 // tiempo), la anterior deja de abrir detalles y termina con lo que tenga.
 const miLectura = typeof lectura !== 'undefined' ? lectura : String(Date.now());
@@ -439,7 +453,7 @@ const detallePanel = async (e) => {
 // escritorio; si una falla, la otra), solo de los que no vienen en `saltar`.
 // Como mucho 60 s en total; si los 2 primeros no abren (o 3 seguidos), se
 // deja y se devuelve lo de la lista.
-const porVer = envios.filter((e) => e.orden && !yaGuardadas.has(nueve(e.orden)));
+const porVer = soloLista ? [] : envios.filter((e) => e.orden && !yaGuardadas.has(nueve(e.orden)));
 const inicio = Date.now();
 let fallidos = 0;
 let seguidos = 0;
@@ -467,10 +481,23 @@ for (let i = 0; i < porVer.length; i++) {
   }
 }
 
+// Contadores de los filtros de arriba: cuántos envíos dice Shalom que hay,
+// para saber si se leyeron todos.
+let total = null;
+const contadores = /En\s+(origen|tr[aá]nsito|reparto|destino)\s*\(\s*(\d+)\s*\)/gi;
+const vistosContador = new Set();
+for (const m of (document.body ? document.body.innerText || '' : '').matchAll(contadores)) {
+  const k = m[1].toLowerCase().replace('á', 'a');
+  if (vistosContador.has(k)) continue;
+  vistosContador.add(k);
+  total = (total || 0) + parseInt(m[2], 10);
+}
+
 return JSON.stringify({
   sesion: !pideSesion(),
   vista,
   filas: envios.length,
+  total,
   envios: envios.map(({ ver, ...e }) => e),
 });
 ''';

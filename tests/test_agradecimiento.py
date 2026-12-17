@@ -5,7 +5,11 @@ import pandas as pd
 import pytest
 from fastapi import HTTPException
 
-from backend.core.config import COLUMNAS_VENTAS, COL_AGRADECIDO_NUM, COL_ESTADO_NUM
+from datetime import date
+
+from backend.core.config import (
+    COLUMNAS_VENTAS, COL_AGRADECIDO_NUM, COL_ESTADO_NUM, COL_FECHA_ENTREGADO_NUM,
+)
 from backend.repositories.sheets_repository import SheetsRepository
 
 
@@ -72,18 +76,57 @@ def _repo_de(id_venta):
     return repo
 
 
-def test_entregado_escribe_estado_y_agradecido_pendiente():
+def test_entregado_escribe_estado_agradecido_y_fecha_entregado():
     repo = _repo_de("V001")
     body = EstadoVentaUpdate(nuevo_estado="Entregado", filas_sheet=[10, 11])
     a, b, c = _sin_caches()
-    with a, b, c:
+    with a, b, c, \
+         patch.object(ventas_route, "hoy_peru", return_value=date(2026, 12, 17)), \
+         patch.object(ventas_route, "parchear_cache_ventas") as parche:
         ventas_route.actualizar_estado_venta("V001", body, repo=repo)
 
+    esperado = {
+        COL_ESTADO_NUM: "Entregado",
+        COL_AGRADECIDO_NUM: "Pendiente",
+        # Texto con apóstrofo: Sheets no la convierte en fecha/serial.
+        COL_FECHA_ENTREGADO_NUM: "'2026-12-17",
+    }
     cambios = repo.update_sales_multi_batch.call_args[0][0]
-    assert cambios == [
-        (10, {COL_ESTADO_NUM: "Entregado", COL_AGRADECIDO_NUM: "Pendiente"}),
-        (11, {COL_ESTADO_NUM: "Entregado", COL_AGRADECIDO_NUM: "Pendiente"}),
+    assert cambios == [(10, esperado), (11, esperado)]
+    assert repo.update_sales_multi_batch.call_count == 1
+    assert parche.call_args[0][1] == {
+        "Estado": "Entregado",
+        "Agradecido": "Pendiente",
+        "Fecha_Entregado": "2026-12-17",
+    }
+
+
+def test_columna_fecha_entregado_es_la_r():
+    assert COLUMNAS_VENTAS[17] == "Fecha_Entregado"
+    assert COL_FECHA_ENTREGADO_NUM == 18
+
+
+def test_fetch_sales_normaliza_fecha_entregado():
+    repo = SheetsRepository.__new__(SheetsRepository)
+    serial = (date(2026, 12, 17) - date(1899, 12, 30)).days
+    datos = [
+        {"ID_Compra": "V1", "Estado": "Entregado", "Fecha_Entregado": "2026-12-17"},
+        {"ID_Compra": "V2", "Estado": "Entregado", "Fecha_Entregado": serial},
+        {"ID_Compra": "V3", "Estado": "Entregado", "Fecha_Entregado": ""},
+        {"ID_Compra": "V4", "Estado": "Entregado", "Fecha_Entregado": "basura"},
     ]
+    with patch.object(repo, "_leer_registros", return_value=datos):
+        df = repo.fetch_sales()
+    assert list(df["Fecha_Entregado"]) == ["2026-12-17", "2026-12-17", "", ""]
+
+
+def test_venta_response_acepta_fecha_entregado():
+    from backend.api.models import VentaResponse
+    v = VentaResponse(
+        id_compra="V001", comprador="Ana", celular="987654321",
+        id_perfume="P1", fecha_entregado="2026-12-17",
+    )
+    assert v.fecha_entregado == "2026-12-17"
 
 
 def test_anulado_no_toca_agradecido():

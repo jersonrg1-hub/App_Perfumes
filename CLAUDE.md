@@ -40,7 +40,7 @@ Spreadsheet: **"PERFUMES PYTHON"**
 | Hoja | Propósito |
 |---|---|
 | `Catalogo` | `Marca`, `Nombre`, `ID_Perfume`, `Precio_2ml`, `Precio_5ml`, `Precio_10ml`, `Stock_ml` |
-| `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado`, `alias`, `Agradecido`, `Shalom_Orden`, `Shalom_Codigo`, `Shalom_Clave` (O-Q, texto; una venta nueva las deja vacías) |
+| `Ventas_Pendientes` | `ID_Compra`, `Fecha`, `Comprador`, `Celular`, `ID_Perfume`, `Ml_Vendido`, `Precio_Cobrado`, `Metodo_Pago`, `Tipo_Envio`, `Direccion`, `Distrito`, `Estado`, `alias`, `Agradecido`, `Shalom_Orden`, `Shalom_Codigo`, `Shalom_Clave` (O-Q, texto; una venta nueva las deja vacías), `Fecha_Entregado` (R, texto `yyyy-mm-dd` Lima, se escribe al marcar Entregado; `fetch_sales` la normaliza, vacía = "") |
 | `Cotizaciones` | `ID_Cotizacion`, `Fecha`, `Celular`, `Items`, `Total`, `Estado`, `alias` |
 | `Precios_Completos` | `ID_Perfume`, `Ml`, `Precio` (frascos completos; filas sin `ID_Perfume` se descartan) |
 
@@ -99,7 +99,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 | GET | `/api/v1/ventas/por-agradecer` | X-API-Key | Entregadas con Agradecido=Pendiente |
 | GET | `/api/v1/ventas/cliente/{celular}` | X-API-Key | Historial + datos cliente para autocompletar |
 | POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |
-| PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente |
+| PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente + Fecha_Entregado=hoy (Lima) |
 | PUT | `/api/v1/ventas/{id}/agradecimiento` | X-API-Key | Agradecido = Enviado/Omitido/Pendiente |
 | PUT | `/api/v1/ventas/{id}/shalom` | X-API-Key | Guardar Nro. de orden, código y clave del envío Shalom en todas las filas de la orden (texto con apóstrofo) |
 | PUT | `/api/v1/ventas/{id}/datos` | X-API-Key | Corregir solo `comprador` y/o `direccion` (Title Case) en todas las filas de la orden |

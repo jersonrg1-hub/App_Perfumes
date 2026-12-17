@@ -60,6 +60,7 @@ COLUMNAS_VENTAS: list[str] = [
     "Metodo_Pago", "Tipo_Envio", "Direccion", "Distrito", "Estado",
     "alias", "Agradecido",
     "Shalom_Orden", "Shalom_Codigo", "Shalom_Clave",
+    "Fecha_Entregado",
 ]
 
 # Posición 1-indexed de la columna "Estado" en COLUMNAS_VENTAS (para batch_update)
@@ -78,6 +79,10 @@ COL_DIRECCION_NUM: int = COLUMNAS_VENTAS.index("Direccion") + 1
 COL_SHALOM_ORDEN_NUM: int = COLUMNAS_VENTAS.index("Shalom_Orden") + 1
 COL_SHALOM_CODIGO_NUM: int = COLUMNAS_VENTAS.index("Shalom_Codigo") + 1
 COL_SHALOM_CLAVE_NUM: int = COLUMNAS_VENTAS.index("Shalom_Clave") + 1
+
+# Día (Lima, yyyy-mm-dd, texto) en que se marcó Entregado (col R): la app
+# decide desde qué día se puede agradecer un envío por motorizado.
+COL_FECHA_ENTREGADO_NUM: int = COLUMNAS_VENTAS.index("Fecha_Entregado") + 1
 
 COLUMNAS_COTIZACIONES: list[str] = [
     "ID_Cotizacion", "Fecha", "Celular", "Items", "Total", "Estado", "alias",

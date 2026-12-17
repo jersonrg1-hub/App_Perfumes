@@ -181,6 +181,12 @@ class SheetsRepository:
                 return pd.NaT
         return pd.to_datetime(str(v).strip(), errors="coerce")
 
+    @classmethod
+    def _fecha_iso(cls, v) -> str:
+        """Fecha de Sheets (texto o serial) → 'yyyy-mm-dd'; vacía/ilegible → ''."""
+        ts = cls._parse_fecha(v)
+        return "" if pd.isna(ts) else ts.strftime("%Y-%m-%d")
+
     @staticmethod
     def _extraer_ids_numericos(ids_col) -> list[int]:
         return [
@@ -259,6 +265,8 @@ class SheetsRepository:
                         "Shalom_Orden", "Shalom_Codigo", "Shalom_Clave"]:
                 if col in df.columns:
                     df[col] = df[col].astype(str)
+            if "Fecha_Entregado" in df.columns:
+                df["Fecha_Entregado"] = df["Fecha_Entregado"].apply(self._fecha_iso)
             df["fila_sheet"] = range(2, len(df) + 2)
             if "Estado" in df.columns:
                 df = df[df["Estado"] != "Anulado"].reset_index(drop=True)

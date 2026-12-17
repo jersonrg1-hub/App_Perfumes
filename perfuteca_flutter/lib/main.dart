@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:perfuteca/app.dart';
@@ -12,6 +13,11 @@ import 'package:perfuteca/core/network/cache_config.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Cormorant Garamond va empaquetada en assets/fonts/ (SemiBold y Bold, los
+  // únicos pesos que usa AppTextStyles): sin red, los títulos no cambian de
+  // letra al cargar. Si se usa otro peso, agregar su .ttf o fallará.
+  GoogleFonts.config.allowRuntimeFetching = false;
 
   // Despierta Render en segundo plano mientras carga la UI
   unawaited(_warmUpApi());

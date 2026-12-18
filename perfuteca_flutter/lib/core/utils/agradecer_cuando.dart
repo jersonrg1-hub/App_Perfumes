@@ -105,6 +105,63 @@ Espera esperaAgradecer(
   }
 }
 
+/// Desde qué hecho se cuenta la antigüedad de una orden por agradecer.
+enum DesdeCuando {
+  /// Motorizado: día de la entrega al motorizado (o estimado por la venta).
+  recibio,
+
+  /// Shalom: día en que la revisión la vio recogida (o se marcó a mano).
+  recogio,
+
+  /// Sin otro dato: fecha de venta.
+  compro,
+}
+
+typedef Antiguedad = ({int dias, DesdeCuando desde});
+
+/// Días desde que el cliente tiene el pedido (no desde la venta): así un
+/// Shalom recogido hoy, vendido hace 3 semanas, no se da por "tarde".
+/// [recogidaEl]: día de recogida por [claveShalom]. Nunca negativo; null si
+/// no hay ninguna fecha legible.
+Antiguedad? antiguedadAgradecer(
+  OrdenAgrupada o, {
+  required DateTime hoy,
+  required Map<String, DateTime> recogidaEl,
+}) {
+  final (DateTime? dia, DesdeCuando desde) =
+      switch (GrupoEnvio.de(o.tipoEnvio)) {
+    GrupoEnvio.motorizado => (
+        diaEnvioMotorizado(
+            fechaEntregado: o.fechaEntregado, fechaVenta: o.fecha),
+        DesdeCuando.recibio,
+      ),
+    GrupoEnvio.shalom when recogidaEl[claveShalom(o)] != null => (
+        recogidaEl[claveShalom(o)],
+        DesdeCuando.recogio,
+      ),
+    _ => (_dia(o.fecha), DesdeCuando.compro),
+  };
+  if (dia == null) return null;
+  final hoyDia = DateTime.utc(hoy.year, hoy.month, hoy.day);
+  final dias =
+      hoyDia.difference(DateTime.utc(dia.year, dia.month, dia.day)).inDays;
+  return (dias: dias < 0 ? 0 : dias, desde: desde);
+}
+
+/// Órdenes Shalom a revisar en Shalom Pro: con Nro. de orden y aún no
+/// recogidas (Nro. de orden → código guardado, para [revisarRecogidos]).
+Map<String, String?> ordenesPorRevisar(
+  Iterable<OrdenAgrupada> ordenes, {
+  required Set<String> recogidas,
+}) =>
+    {
+      for (final o in ordenes)
+        if (GrupoEnvio.de(o.tipoEnvio) == GrupoEnvio.shalom &&
+            tieneOrdenShalom(o) &&
+            !recogidas.contains(claveShalom(o)))
+          claveShalom(o): o.shalomCodigo,
+    };
+
 /// Resultado de revisar Seguimiento de envíos contra las órdenes por agradecer.
 class ResultadoRevisionShalom {
   const ResultadoRevisionShalom({

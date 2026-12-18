@@ -47,35 +47,34 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
   /// Shalom Pro abierto para revisar (evita abrirlo dos veces).
   bool _revisandoShalom = false;
 
-  /// Abre Shalom Pro, revisa cuáles de las Shalom por agradecer ya no están
-  /// en Seguimiento (= recogidas) y lo guarda en el celular.
-  Future<void> _revisarShalom(List<OrdenAgrupada> shalom) async {
-    if (_revisandoShalom) return;
+  /// Abre Shalom Pro, revisa cuáles de las Shalom aún no recogidas ya no
+  /// están en Seguimiento (= recogidas) y lo guarda en el celular.
+  Future<void> _revisarShalom(
+    List<OrdenAgrupada> shalom,
+    Map<String, String?> porRevisar,
+  ) async {
+    if (_revisandoShalom || porRevisar.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
-    final ordenes = {
-      for (final o in shalom)
-        if (tieneOrdenShalom(o)) claveShalom(o): o.shalomCodigo,
-    };
-    if (ordenes.isEmpty) {
-      messenger.showSnackBar(const SnackBar(
-        content: Text('Ningún pedido tiene N° de orden guardado: márcalos '
-            'con "Ya lo recogió".'),
-      ));
-      return;
-    }
     setState(() => _revisandoShalom = true);
-    final res = await revisarEnShalomPro(context, ordenes);
-    if (!mounted) return;
-    setState(() => _revisandoShalom = false);
-    if (res == null) return;
+    final ResultadoRevisionShalom? res;
+    try {
+      res = await revisarEnShalomPro(context, porRevisar);
+    } finally {
+      // Siempre se libera: si Shalom Pro falla, el botón no queda muerto.
+      if (mounted) setState(() => _revisandoShalom = false);
+    }
+    if (!mounted || res == null) return;
     await ref.read(revisionShalomProvider.notifier).aplicar(
       res,
       vigentes: {for (final o in shalom) claveShalom(o)},
     );
+    // Solo se revisaron las que faltaban: todo lo recogido es nuevo.
     final r = res.recogidas.length;
     final c = res.enCamino.length;
     messenger.showSnackBar(SnackBar(
-      content: Text('$r recogido${r == 1 ? '' : 's'} · $c en camino'),
+      content: Text(r == 0
+          ? 'Nadie recogió todavía · $c en camino'
+          : '$r nuevo${r == 1 ? '' : 's'} para hoy · $c en camino'),
     ));
   }
 
@@ -170,7 +169,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
       ),
       data: (datos) {
         // Más recientes primero — se agradece lo último que se entregó.
-        final (:ordenes, :vencidas, :porEnvio, :espera) = datos;
+        final (:ordenes, :vencidas, :porEnvio, :espera, :antiguedad) = datos;
 
         if (ordenes.isEmpty) {
           return _Vacio(
@@ -204,8 +203,12 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
         final vencidasGrupo =
             vencidas.where((o) => GrupoEnvio.de(o.tipoEnvio) == grupo).toList();
         final esShalom = grupo == GrupoEnvio.shalom;
-        final ultimaRevision =
-            ref.watch(revisionShalomProvider).valueOrNull?.ultima;
+        final revision = ref.watch(revisionShalomProvider).valueOrNull;
+        final porRevisar = esShalom
+            ? ordenesPorRevisar(delGrupo,
+                recogidas: revision?.recogidas ?? const {})
+            : const <String, String?>{};
+        final hoy = ref.watch(hoyProvider);
 
         final hijos = <Widget>[
           if (vencidasGrupo.isNotEmpty)
@@ -214,11 +217,13 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
               procesando: _omitiendoVencidas,
               onOmitir: () => _omitirVencidas(vencidasGrupo),
             ),
-          if (esShalom && delGrupo.isNotEmpty)
+          if (porRevisar.isNotEmpty)
             _RevisarShalom(
-              ultima: ultimaRevision,
+              cantidad: porRevisar.length,
+              ultima: revision?.ultima,
+              hoy: hoy,
               revisando: _revisandoShalom,
-              onRevisar: () => _revisarShalom(delGrupo),
+              onRevisar: () => _revisarShalom(delGrupo, porRevisar),
             ),
           for (final (i, o) in paraHoy.indexed)
             StaggeredListItem(
@@ -226,7 +231,8 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
               id: o.idCompra,
               index: i,
               yaAnimadas: _yaAnimadas,
-              child: _AgradecerCard(orden: o),
+              child: _AgradecerCard(
+                  orden: o, antiguedad: antiguedad[o.idCompra]),
             ),
           if (paraHoy.isEmpty && masAdelante.isNotEmpty) const _NadaHoy(),
           if (masAdelante.isNotEmpty) ...[
@@ -242,7 +248,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
                   key: ValueKey('espera-${o.idCompra}'),
                   orden: o,
                   espera: espera[o.idCompra]!,
-                  hoy: ref.watch(hoyProvider),
+                  hoy: hoy,
                   onRecogido: () => _marcarRecogido(o, delGrupo),
                 ),
           ],
@@ -400,8 +406,11 @@ Future<void> _resolverAgradecimiento(
 }
 
 class _AgradecerCard extends ConsumerStatefulWidget {
-  const _AgradecerCard({required this.orden});
+  const _AgradecerCard({required this.orden, this.antiguedad});
   final OrdenAgrupada orden;
+
+  /// Desde que el cliente tiene el pedido (ver [antiguedadAgradecer]).
+  final Antiguedad? antiguedad;
 
   @override
   ConsumerState<_AgradecerCard> createState() => _AgradecerCardState();
@@ -476,10 +485,8 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                       spacing: AppSpacing.xs,
                       runSpacing: AppSpacing.xs,
                       children: [
-                        // Shalom: la antigüedad cuenta desde la venta, el
-                        // pedido pudo llegar días después.
-                        if (diasDesdeVenta(orden.fecha) case final dias?)
-                          _AntiguedadChip(dias: dias),
+                        if (widget.antiguedad case final a?)
+                          _AntiguedadChip(antiguedad: a),
                       ],
                     ),
                     if (orden.esClienteRecurrente) ...[
@@ -755,13 +762,19 @@ class _DatoCopiable extends StatelessWidget {
   }
 }
 
-/// Pill "hace N días": dorado = momento ideal, apagado = ya tarde.
+/// Pill "Recibió hace N días": dorado = momento ideal, apagado = ya tarde.
 class _AntiguedadChip extends StatelessWidget {
-  const _AntiguedadChip({required this.dias});
-  final int dias;
+  const _AntiguedadChip({required this.antiguedad});
+  final Antiguedad antiguedad;
 
   @override
   Widget build(BuildContext context) {
+    final dias = antiguedad.dias;
+    final verbo = switch (antiguedad.desde) {
+      DesdeCuando.recibio => 'Recibió',
+      DesdeCuando.recogio => 'Recogió',
+      DesdeCuando.compro => 'Compró',
+    };
     final (fondo, texto) = switch (nivelAntiguedad(dias)) {
       NivelAntiguedad.ideal => (AppColors.goldLight, AppColors.goldDark),
       NivelAntiguedad.normal => (AppColors.primaryPale, AppColors.textMuted),
@@ -783,7 +796,7 @@ class _AntiguedadChip extends StatelessWidget {
           Icon(Icons.schedule_rounded, size: 12, color: texto),
           const SizedBox(width: AppSpacing.xs),
           Text(
-            textoAntiguedad(dias),
+            '$verbo ${textoAntiguedad(dias)}',
             style: AppTextStyles.bodySmall.copyWith(color: texto),
           ),
         ],
@@ -825,45 +838,60 @@ String _motivo(Espera e, DateTime hoy) {
   }
 }
 
-/// Shalom: botón para revisar en Shalom Pro quién ya recogió.
+/// Shalom: botón para revisar en Shalom Pro quién ya recogió. Solo aparece
+/// si hay pedidos por revisar ([cantidad]); avisa si no se revisó hoy.
 class _RevisarShalom extends StatelessWidget {
   const _RevisarShalom({
+    required this.cantidad,
     required this.ultima,
+    required this.hoy,
     required this.revisando,
     required this.onRevisar,
   });
 
+  final int cantidad;
   final DateTime? ultima;
+  final DateTime hoy;
   final bool revisando;
   final VoidCallback onRevisar;
 
   @override
   Widget build(BuildContext context) {
+    final u = ultima;
+    final deHoy = u != null &&
+        u.year == hoy.year &&
+        u.month == hoy.month &&
+        u.day == hoy.day;
+    final nota = u == null
+        ? 'Aún no revisas quién ya recogió su pedido'
+        : deHoy
+            ? 'Última revisión: ${_cuando(u, hoy)}'
+            : 'Última revisión: ${_cuando(u, hoy)} · conviene revisar hoy';
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OutlinedButton.icon(
+          FilledButton.icon(
             onPressed: revisando ? null : onRevisar,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.primaryDark,
-              side: const BorderSide(color: AppColors.primaryLight),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.primary,
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
               ),
             ),
             icon: const Icon(Icons.fact_check_outlined, size: 18),
-            label: const Text('Revisar en Shalom Pro'),
+            label: Text('Revisar $cantidad pedido${cantidad == 1 ? '' : 's'} '
+                'en Shalom Pro'),
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            ultima == null
-                ? 'Aún no revisas quién ya recogió su pedido'
-                : 'Última revisión: ${_cuando(ultima!, DateTime.now())}',
+            nota,
             textAlign: TextAlign.center,
-            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
+            style: AppTextStyles.bodySmall.copyWith(
+              color: deHoy ? AppColors.textMuted : AppColors.warning,
+            ),
           ),
         ],
       ),

@@ -55,13 +55,13 @@ void main() {
       expect(m, isNot(contains('de vuelta')));
     });
 
-    test('Shalom: menciona que el pedido llegó en perfecto estado', () {
+    test('Shalom: celebra que ya recogió el pedido', () {
       final m = mensajeAgradecimiento(
           comprador: 'Ana', cantidad: 1, tipoEnvio: 'Shalom');
       expect(
           m,
-          contains('¡Hola Ana! 🌸\n\nEsperamos que tu pedido te haya llegado '
-              'en perfecto estado 📦 Muchísimas gracias por tu confianza'));
+          contains('¡Hola Ana! 🌸\n\n¡Qué bueno que ya recogiste tu pedido! '
+              '📦 Muchísimas gracias por tu confianza'));
     });
 
     test('Motorizado: menciona que recibió el pedido sin problemas', () {
@@ -76,7 +76,7 @@ void main() {
     test('envío + recurrente: línea de envío antes de la bienvenida', () {
       final m = mensajeAgradecimiento(
           comprador: 'Ana', cantidad: 1, recurrente: true, tipoEnvio: 'shalom');
-      expect(m, contains('perfecto estado 📦 ¡Qué alegría tenerte de vuelta!'));
+      expect(m, contains('tu pedido! 📦 ¡Qué alegría tenerte de vuelta!'));
     });
 
     test('sin tipo de envío o desconocido: sin línea de envío', () {

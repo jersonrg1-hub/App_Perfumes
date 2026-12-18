@@ -211,4 +211,83 @@ void main() {
     expect(lecturaDeShalomPro('{"sesion":true,"filas":0,"envios":[]}').total,
         isNull);
   });
+
+  group('antiguedadAgradecer', () {
+    test('Motorizado: cuenta desde la entrega al motorizado', () {
+      final a = antiguedadAgradecer(
+        _orden(fecha: '2026-12-01', fechaEntregado: '2026-12-15'),
+        hoy: DateTime(2026, 12, 17, 20),
+        recogidaEl: const {},
+      )!;
+      expect(a.dias, 2);
+      expect(a.desde, DesdeCuando.recibio);
+    });
+
+    test('Motorizado sin Fecha_Entregado: envío estimado por la venta', () {
+      // Venta sáb 12 → envío lun 14.
+      final a = antiguedadAgradecer(
+        _orden(fecha: '2026-12-12'),
+        hoy: _d(17),
+        recogidaEl: const {},
+      )!;
+      expect(a.dias, 3);
+      expect(a.desde, DesdeCuando.recibio);
+    });
+
+    test('Motorizado aún no enviado: nunca negativo', () {
+      final a = antiguedadAgradecer(
+        _orden(fecha: '2026-12-17'),
+        hoy: _d(17),
+        recogidaEl: const {},
+      )!;
+      expect(a.dias, 0);
+    });
+
+    test('Shalom recogida: cuenta desde el día en que se vio recogida', () {
+      final a = antiguedadAgradecer(
+        _orden(tipo: 'Shalom', fecha: '2026-11-20', shalomOrden: '100000001'),
+        hoy: _d(17),
+        recogidaEl: {'100000001': DateTime(2026, 12, 16, 9)},
+      )!;
+      expect(a.dias, 1);
+      expect(a.desde, DesdeCuando.recogio);
+    });
+
+    test('Shalom sin día de recogida: cuenta desde la venta', () {
+      final a = antiguedadAgradecer(
+        _orden(tipo: 'Shalom', fecha: '2026-12-01', shalomOrden: '100000001'),
+        hoy: _d(17),
+        recogidaEl: const {},
+      )!;
+      expect(a.dias, 16);
+      expect(a.desde, DesdeCuando.compro);
+    });
+
+    test('Otros: desde la venta; sin fecha legible → null', () {
+      final a = antiguedadAgradecer(
+        _orden(tipo: 'Recojo', fecha: '2026-12-10'),
+        hoy: _d(17),
+        recogidaEl: const {},
+      )!;
+      expect(a.dias, 7);
+      expect(a.desde, DesdeCuando.compro);
+      expect(
+        antiguedadAgradecer(_orden(tipo: 'Recojo'),
+            hoy: _d(17), recogidaEl: const {}),
+        isNull,
+      );
+    });
+  });
+
+  test('ordenesPorRevisar: solo Shalom con orden y aún no recogidas', () {
+    final ordenes = [
+      _orden(id: 'A', tipo: 'Shalom', shalomOrden: '100000001'),
+      _orden(id: 'B', tipo: 'Shalom', shalomOrden: '100000002'),
+      _orden(id: 'C', tipo: 'Shalom'),
+    ];
+    expect(
+      ordenesPorRevisar(ordenes, recogidas: {'100000002'}).keys,
+      ['100000001'],
+    );
+  });
 }

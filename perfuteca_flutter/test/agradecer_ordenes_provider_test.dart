@@ -125,4 +125,51 @@ void main() {
     expect(espera['S1']!.tipo, EsperaAgradecer.listo);
     expect(container.read(agradecerHoyConteoProvider), 2);
   });
+
+  test('vencidas y antigüedad cuentan desde que el cliente lo recibió',
+      () async {
+    const ventas = [
+      // Vendida hace mucho, recogida ayer en Shalom: no está vencida.
+      VentaResponse(
+          idCompra: 'S1',
+          fecha: '2026-11-20',
+          filaSheet: 2,
+          tipoEnvio: 'Shalom',
+          shalomOrden: '100000001'),
+      // Entregada al motorizado hace 16 días: vencida.
+      VentaResponse(
+          idCompra: 'M1',
+          fecha: '2026-11-30',
+          fechaEntregado: '2026-12-01',
+          filaSheet: 3,
+          tipoEnvio: 'Motorizado'),
+      // Vendida hace 20 días pero entregada al motorizado hoy: no vencida.
+      VentaResponse(
+          idCompra: 'M2',
+          fecha: '2026-11-27',
+          fechaEntregado: '2026-12-17',
+          filaSheet: 4,
+          tipoEnvio: 'Motorizado'),
+    ];
+    final container = ProviderContainer(overrides: [
+      porAgradecerProvider.overrideWith((ref) async => ventas),
+      relojProvider.overrideWithValue(() => DateTime(2026, 12, 17, 18)),
+    ]);
+    addTearDown(container.dispose);
+    container.listen(agradecerOrdenesProvider, (_, __) {});
+    await container.read(porAgradecerProvider.future);
+    await container.read(revisionShalomProvider.future);
+    await container.read(revisionShalomProvider.notifier).aplicar(
+      const ResultadoRevisionShalom(recogidas: {'100000001'}),
+      vigentes: {'100000001'},
+      ahora: DateTime(2026, 12, 16, 9),
+    );
+
+    final datos = container.read(agradecerOrdenesProvider).requireValue;
+    expect(datos.vencidas.map((o) => o.idCompra), ['M1']);
+    expect(datos.antiguedad['S1']!.dias, 1);
+    expect(datos.antiguedad['S1']!.desde, DesdeCuando.recogio);
+    expect(datos.antiguedad['M1']!.dias, 16);
+    expect(datos.antiguedad['M2']!.dias, 0);
+  });
 }

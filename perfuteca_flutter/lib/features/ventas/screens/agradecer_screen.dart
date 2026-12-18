@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:perfuteca/core/utils/agradecer_cuando.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
+import 'package:perfuteca/core/utils/fecha_corta.dart';
 import 'package:perfuteca/core/utils/mensaje_agradecimiento.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
@@ -20,11 +21,20 @@ import 'package:perfuteca/widgets/common/app_loading_widget.dart';
 import 'package:perfuteca/widgets/common/empty_state_widget.dart';
 import 'package:perfuteca/widgets/common/staggered_list_item.dart';
 
-/// 'yyyy-mm-dd...' → 'dd/mm'. Fallback: texto original.
-String _fechaCorta(String? fecha) {
-  final d = fecha == null ? null : DateTime.tryParse(fecha);
-  if (d == null) return fecha ?? '—';
-  return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+/// Evita doble-tap mientras corre [accion] (abrir WhatsApp / responder el
+/// API). Sin setState: el botón no cambia de aspecto, solo ignora toques.
+mixin _UnaAccionALaVez<T extends StatefulWidget> on State<T> {
+  bool _procesando = false;
+
+  Future<void> unaVez(Future<void> Function() accion) async {
+    if (_procesando) return;
+    _procesando = true;
+    try {
+      await accion();
+    } finally {
+      _procesando = false;
+    }
+  }
 }
 
 class AgradecerScreen extends ConsumerStatefulWidget {
@@ -147,7 +157,8 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(agradecerOrdenesProvider);
+    final async = ref.watch(agradecerVistaProvider);
+    final hoy = ref.watch(hoyProvider);
 
     Future<void> onRefresh() async {
       ref.read(agradecimientoRemovidosProvider.notifier).state = const {};
@@ -167,11 +178,8 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
           ref.invalidate(porAgradecerProvider);
         },
       ),
-      data: (datos) {
-        // Más recientes primero — se agradece lo último que se entregó.
-        final (:ordenes, :vencidas, :porEnvio, :espera, :antiguedad) = datos;
-
-        if (ordenes.isEmpty) {
+      data: (v) {
+        if (v.vacia) {
           return _Vacio(
             onRefresh: onRefresh,
             title: '¡Todos agradecidos!',
@@ -179,51 +187,26 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
           );
         }
 
-        bool listo(OrdenAgrupada o) =>
-            (espera[o.idCompra]?.tipo ?? EsperaAgradecer.listo) ==
-            EsperaAgradecer.listo;
-
         // Separadas como en Pendientes: Motorizado / Shalom (/ Otros).
-        final grupos = porEnvio.grupos;
-        // Sin elección: el primer grupo con algo para hoy (si no hay, el
-        // primero con pedidos).
-        final elegido = ref.watch(grupoAgradecerElegidoProvider);
-        final grupo = elegido == null
-            ? grupos.firstWhere(
-                (g) => porEnvio.de(g).any(listo),
-                orElse: () => porEnvio.activo(null),
-              )
-            : porEnvio.activo(elegido);
-        final delGrupo = porEnvio.de(grupo);
-        final paraHoy = delGrupo.where(listo).toList();
-        // Más adelante: primero las que tocan antes.
-        final masAdelante = delGrupo.where((o) => !listo(o)).toList()
-          ..sort((a, b) => (espera[a.idCompra]?.desde ?? DateTime(9999))
-              .compareTo(espera[b.idCompra]?.desde ?? DateTime(9999)));
-        final vencidasGrupo =
-            vencidas.where((o) => GrupoEnvio.de(o.tipoEnvio) == grupo).toList();
-        final esShalom = grupo == GrupoEnvio.shalom;
-        final revision = ref.watch(revisionShalomProvider).valueOrNull;
-        final porRevisar = esShalom
-            ? ordenesPorRevisar(delGrupo,
-                recogidas: revision?.recogidas ?? const {})
-            : const <String, String?>{};
-        final hoy = ref.watch(hoyProvider);
+        final grupo = v.grupo;
+        final delGrupo = v.delGrupo;
+        final paraHoy = v.paraHoy;
+        final masAdelante = v.masAdelante;
 
         final hijos = <Widget>[
-          if (vencidasGrupo.isNotEmpty)
+          if (v.vencidas.isNotEmpty)
             _VencidasBanner(
-              cantidad: vencidasGrupo.length,
+              cantidad: v.vencidas.length,
               procesando: _omitiendoVencidas,
-              onOmitir: () => _omitirVencidas(vencidasGrupo),
+              onOmitir: () => _omitirVencidas(v.vencidas),
             ),
-          if (porRevisar.isNotEmpty)
+          if (v.porRevisar.isNotEmpty)
             _RevisarShalom(
-              cantidad: porRevisar.length,
-              ultima: revision?.ultima,
+              cantidad: v.porRevisar.length,
+              ultima: v.ultimaRevision,
               hoy: hoy,
               revisando: _revisandoShalom,
-              onRevisar: () => _revisarShalom(delGrupo, porRevisar),
+              onRevisar: () => _revisarShalom(delGrupo, v.porRevisar),
             ),
           for (final (i, o) in paraHoy.indexed)
             StaggeredListItem(
@@ -232,7 +215,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
               index: i,
               yaAnimadas: _yaAnimadas,
               child: _AgradecerCard(
-                  orden: o, antiguedad: antiguedad[o.idCompra]),
+                  orden: o, antiguedad: v.antiguedad[o.idCompra]),
             ),
           if (paraHoy.isEmpty && masAdelante.isNotEmpty) const _NadaHoy(),
           if (masAdelante.isNotEmpty) ...[
@@ -247,7 +230,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
                 _EsperaCard(
                   key: ValueKey('espera-${o.idCompra}'),
                   orden: o,
-                  espera: espera[o.idCompra]!,
+                  espera: v.espera[o.idCompra]!,
                   hoy: hoy,
                   onRecogido: () => _marcarRecogido(o, delGrupo),
                 ),
@@ -257,12 +240,10 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
         return Column(
           children: [
             SelectorGrupoEnvio(
-              grupos: grupos,
+              grupos: v.grupos,
               seleccionado: grupo,
               // Cuenta lo que se puede agradecer hoy en cada grupo.
-              conteo: {
-                for (final g in grupos) g: porEnvio.de(g).where(listo).length
-              },
+              conteo: v.conteoHoy,
               onChanged: (g) =>
                   ref.read(grupoAgradecerElegidoProvider.notifier).state = g,
             ),
@@ -342,7 +323,7 @@ Future<void> _resolverAgradecimiento(
   final notifier = container.read(agradecimientoProvider.notifier);
 
   if (abrirWhatsApp) {
-    await abrirWhatsAppBusiness(
+    final abierto = await abrirWhatsAppBusiness(
       celular: orden.celular,
       alias: orden.alias,
       mensaje: mensajeAgradecimiento(
@@ -352,6 +333,14 @@ Future<void> _resolverAgradecimiento(
         tipoEnvio: orden.tipoEnvio,
       ),
     );
+    // Sin WhatsApp no se mandó nada: no marcar "Enviado".
+    if (!abierto) {
+      messenger.showSnackBar(const SnackBar(
+        content: Text('No se pudo abrir WhatsApp. No se marcó como enviado.'),
+        backgroundColor: AppColors.error,
+      ));
+      return;
+    }
   }
 
   removidos.update((s) => {...s, orden.idCompra});
@@ -416,17 +405,11 @@ class _AgradecerCard extends ConsumerStatefulWidget {
   ConsumerState<_AgradecerCard> createState() => _AgradecerCardState();
 }
 
-class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
-  // Evita doble-tap mientras se abre WhatsApp / responde el API.
-  bool _procesando = false;
-
-  Future<void> _resolver(String valor, {bool abrirWhatsApp = false}) async {
-    if (_procesando) return;
-    _procesando = true;
-    await _resolverAgradecimiento(context, widget.orden, valor,
-        abrirWhatsApp: abrirWhatsApp);
-    _procesando = false;
-  }
+class _AgradecerCardState extends ConsumerState<_AgradecerCard>
+    with _UnaAccionALaVez {
+  Future<void> _resolver(String valor, {bool abrirWhatsApp = false}) =>
+      unaVez(() => _resolverAgradecimiento(context, widget.orden, valor,
+          abrirWhatsApp: abrirWhatsApp));
 
   @override
   Widget build(BuildContext context) {
@@ -471,7 +454,7 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          '#${orden.idCompra} · ${_fechaCorta(orden.fecha)}',
+                          '#${orden.idCompra} · ${fechaCorta(orden.fecha)}',
                           style: AppTextStyles.bodySmall,
                         ),
                         if (orden.celular?.trim().isNotEmpty ?? false) ...[
@@ -773,6 +756,7 @@ class _AntiguedadChip extends StatelessWidget {
     final verbo = switch (antiguedad.desde) {
       DesdeCuando.recibio => 'Recibió',
       DesdeCuando.recogio => 'Recogió',
+      DesdeCuando.envio => 'Llegó a Shalom',
       DesdeCuando.compro => 'Compró',
     };
     final (fondo, texto) = switch (nivelAntiguedad(dias)) {
@@ -806,18 +790,6 @@ class _AntiguedadChip extends StatelessWidget {
 }
 
 const _diasSemana = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
-
-/// 'hoy 16:30' · 'ayer 16:30' · '15/12 16:30'.
-String _cuando(DateTime t, DateTime ahora) {
-  final hora =
-      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-  final dias = DateTime(ahora.year, ahora.month, ahora.day)
-      .difference(DateTime(t.year, t.month, t.day))
-      .inDays;
-  if (dias == 0) return 'hoy $hora';
-  if (dias == 1) return 'ayer $hora';
-  return '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')} $hora';
-}
 
 /// Texto del motivo por el que una orden aún no se agradece.
 String _motivo(Espera e, DateTime hoy) {
@@ -865,8 +837,8 @@ class _RevisarShalom extends StatelessWidget {
     final nota = u == null
         ? 'Aún no revisas quién ya recogió su pedido'
         : deHoy
-            ? 'Última revisión: ${_cuando(u, hoy)}'
-            : 'Última revisión: ${_cuando(u, hoy)} · conviene revisar hoy';
+            ? 'Última revisión: ${cuandoConHora(u, hoy)}'
+            : 'Última revisión: ${cuandoConHora(u, hoy)} · conviene revisar hoy';
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Column(
@@ -998,15 +970,9 @@ class _EsperaCard extends StatefulWidget {
   State<_EsperaCard> createState() => _EsperaCardState();
 }
 
-class _EsperaCardState extends State<_EsperaCard> {
-  bool _procesando = false;
-
-  Future<void> _omitir() async {
-    if (_procesando) return;
-    _procesando = true;
-    await _resolverAgradecimiento(context, widget.orden, 'Omitido');
-    _procesando = false;
-  }
+class _EsperaCardState extends State<_EsperaCard> with _UnaAccionALaVez {
+  Future<void> _omitir() =>
+      unaVez(() => _resolverAgradecimiento(context, widget.orden, 'Omitido'));
 
   @override
   Widget build(BuildContext context) {
@@ -1044,7 +1010,7 @@ class _EsperaCardState extends State<_EsperaCard> {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            '#${orden.idCompra} · ${_fechaCorta(orden.fecha)} · '
+            '#${orden.idCompra} · ${fechaCorta(orden.fecha)} · '
             '$n decant${n != 1 ? 's' : ''}',
             style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
           ),

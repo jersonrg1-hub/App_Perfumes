@@ -48,7 +48,10 @@ String lineaContacto(String celular, String? alias) {
 ///
 /// Si WhatsApp Business no está instalado, cae a `wa.me` normal (WhatsApp
 /// estándar o selector del sistema si hay varias apps).
-Future<void> abrirWhatsAppBusiness({
+///
+/// Retorna false si no se pudo abrir nada (ni WhatsApp Business ni wa.me):
+/// quien marca algo como "enviado" debe mirarlo antes de marcar.
+Future<bool> abrirWhatsAppBusiness({
   String? celular,
   String? alias,
   required String mensaje,
@@ -64,11 +67,16 @@ Future<void> abrirWhatsAppBusiness({
       package: _paqueteWhatsappBusiness,
       data: url,
     );
+    // Sin WhatsApp Business, startActivity lanza ActivityNotFoundException
+    // (llega como PlatformException) y se cae a wa.me.
     await intent.launch();
+    return true;
   } catch (_) {
-    final uri = Uri.parse(url);
     try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {}
+      return await launchUrl(Uri.parse(url),
+          mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
+    }
   }
 }

@@ -113,6 +113,10 @@ enum DesdeCuando {
   /// Shalom: día en que la revisión la vio recogida (o se marcó a mano).
   recogio,
 
+  /// Shalom sin día de recogida: día en que se dejó en la agencia
+  /// (Fecha_Entregado).
+  envio,
+
   /// Sin otro dato: fecha de venta.
   compro,
 }
@@ -138,6 +142,10 @@ Antiguedad? antiguedadAgradecer(
     GrupoEnvio.shalom when recogidaEl[claveShalom(o)] != null => (
         recogidaEl[claveShalom(o)],
         DesdeCuando.recogio,
+      ),
+    GrupoEnvio.shalom when _dia(o.fechaEntregado) != null => (
+        _dia(o.fechaEntregado),
+        DesdeCuando.envio,
       ),
     _ => (_dia(o.fecha), DesdeCuando.compro),
   };

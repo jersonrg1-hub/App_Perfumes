@@ -20,7 +20,7 @@ String mensajeAgradecimiento({
   final llegada = envio.contains('shalom')
       ? '¡Qué bueno que ya recogiste tu pedido! 📦 '
       : envio.contains('motor')
-          ? 'Esperamos que hayas recibido tu pedido sin problemas 🛵 '
+          ? 'Esperamos que tu pedido te haya encantado 🛵 '
           : '';
 
   final gracias = recurrente

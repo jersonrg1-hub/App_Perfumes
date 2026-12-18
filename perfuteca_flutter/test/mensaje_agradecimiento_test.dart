@@ -64,13 +64,13 @@ void main() {
               '📦 Muchísimas gracias por tu confianza'));
     });
 
-    test('Motorizado: menciona que recibió el pedido sin problemas', () {
+    test('Motorizado: espera que el pedido le haya encantado', () {
       final m = mensajeAgradecimiento(
           comprador: 'Ana', cantidad: 1, tipoEnvio: 'Motorizado');
       expect(
           m,
-          contains('Esperamos que hayas recibido tu pedido sin problemas 🛵 '
-              'Muchísimas gracias'));
+          contains('¡Hola Ana! 🌸\n\nEsperamos que tu pedido te haya '
+              'encantado 🛵 Muchísimas gracias'));
     });
 
     test('envío + recurrente: línea de envío antes de la bienvenida', () {

@@ -188,8 +188,9 @@ final hoyProvider = Provider<DateTime>((ref) {
 
 /// Órdenes por agradecer ya agrupadas, sin las ocultadas optimistamente y
 /// ordenadas de más reciente a más antigua, más las vencidas (para el
-/// banner "omitir vencidas"), la separación por tipo de envío (selector
-/// Motorizado/Shalom) y si cada orden se puede agradecer hoy ([espera], por
+/// banner "omitir vencidas": [antiguedad] de 15+ días, contada desde que el
+/// cliente tiene el pedido, no desde la venta), la separación por tipo de
+/// envío (selector Motorizado/Shalom) y si cada orden se puede agradecer hoy ([espera], por
 /// idCompra: Motorizado desde el día siguiente a la entrega, Shalom cuando
 /// ya no está en Seguimiento de Shalom Pro). Se calcula una vez por cambio
 /// de datos en vez de en cada build de AgradecerScreen. Mantiene
@@ -201,6 +202,7 @@ final agradecerOrdenesProvider = Provider<
           List<OrdenAgrupada> vencidas,
           OrdenesPorEnvio porEnvio,
           Map<String, Espera> espera,
+          Map<String, Antiguedad?> antiguedad,
         })>>(
   (ref) {
     final removidos = ref.watch(agradecimientoRemovidosProvider);
@@ -212,8 +214,16 @@ final agradecerOrdenesProvider = Provider<
           .where((o) => !removidos.contains(o.idCompra))
           .toList()
         ..sort((a, b) => (b.fecha ?? '').compareTo(a.fecha ?? ''));
+      final antiguedad = {
+        for (final o in ordenes)
+          o.idCompra: antiguedadAgradecer(
+            o,
+            hoy: hoy,
+            recogidaEl: revision.recogidaEl,
+          ),
+      };
       final vencidas = ordenes.where((o) {
-        final d = diasDesdeVenta(o.fecha);
+        final d = antiguedad[o.idCompra]?.dias;
         return d != null && d >= diasAgradecimientoVencido;
       }).toList();
       return (
@@ -229,6 +239,7 @@ final agradecerOrdenesProvider = Provider<
               enCamino: revision.enCamino,
             ),
         },
+        antiguedad: antiguedad,
       );
     });
   },

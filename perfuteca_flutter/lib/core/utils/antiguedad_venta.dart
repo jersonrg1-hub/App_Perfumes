@@ -1,7 +1,6 @@
-// Antigüedad de una venta para la pestaña Agradecer.
-//
-// Se mide desde la FECHA DE VENTA (no hay fecha de entrega guardada): con
-// envíos Shalom el cliente pudo recibir el pedido días después.
+// Antigüedad de una venta (días desde la fecha de venta) y niveles del
+// agradecimiento. En Agradecer los días se cuentan desde que el cliente
+// tiene el pedido: ver antiguedadAgradecer() en agradecer_cuando.dart.
 
 /// Desde cuántos días un agradecimiento ya llega tarde y conviene omitirlo.
 const diasAgradecimientoVencido = 15;

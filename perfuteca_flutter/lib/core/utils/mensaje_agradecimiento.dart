@@ -5,7 +5,8 @@
 /// [comprador]; si está vacío, saludo genérico. [recurrente] = el cliente
 /// ya había comprado antes → bienvenida de vuelta en vez de "por elegirnos".
 /// [tipoEnvio] Shalom/Motorizado → frase sobre la llegada del pedido al
-/// inicio; otro valor o null → sin frase.
+/// inicio (Shalom solo llega a Agradecer ya recogido); otro valor o null →
+/// sin frase.
 String mensajeAgradecimiento({
   required String? comprador,
   required int cantidad,
@@ -17,7 +18,7 @@ String mensajeAgradecimiento({
 
   final envio = (tipoEnvio ?? '').trim().toLowerCase();
   final llegada = envio.contains('shalom')
-      ? 'Esperamos que tu pedido te haya llegado en perfecto estado 📦 '
+      ? '¡Qué bueno que ya recogiste tu pedido! 📦 '
       : envio.contains('motor')
           ? 'Esperamos que hayas recibido tu pedido sin problemas 🛵 '
           : '';

@@ -44,6 +44,7 @@ class OrdenAgrupada {
   String? get shalomOrden => items.first.shalomOrden;
   String? get shalomCodigo => items.first.shalomCodigo;
   String? get shalomClave => items.first.shalomClave;
+  String? get fechaEntregado => items.first.fechaEntregado;
 
   /// true si ya se guardaron Nro. de orden y código del comprobante Shalom.
   bool get tieneDatosShalom =>

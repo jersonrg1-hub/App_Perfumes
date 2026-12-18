@@ -8,6 +8,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/utils/agradecer_cuando.dart';
 import 'package:perfuteca/core/utils/shalom_pro.dart';
 import 'package:perfuteca/features/ventas/providers/shalom_provider.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
@@ -32,8 +33,25 @@ Future<void> traerDeShalomPro(BuildContext context) async {
   );
 }
 
+/// Abre Shalom Pro para revisar en Seguimiento de envíos cuáles de
+/// [ordenes] (Nro. de orden → código, Shalom por agradecer) ya recogió el
+/// cliente. Null si la usuaria cerró sin revisar.
+Future<ResultadoRevisionShalom?> revisarEnShalomPro(
+  BuildContext context,
+  Map<String, String?> ordenes,
+) =>
+    Navigator.of(context).push<ResultadoRevisionShalom>(
+      MaterialPageRoute(
+        builder: (_) => ShalomProScreen(revisarOrdenes: ordenes),
+      ),
+    );
+
 class ShalomProScreen extends ConsumerStatefulWidget {
-  const ShalomProScreen({super.key});
+  const ShalomProScreen({super.key, this.revisarOrdenes});
+
+  /// Modo revisión (Agradecer): solo lee las órdenes de Seguimiento, sin
+  /// "Ver detalle" ni propuestas, y devuelve un [ResultadoRevisionShalom].
+  final Map<String, String?>? revisarOrdenes;
 
   @override
   ConsumerState<ShalomProScreen> createState() => _ShalomProScreenState();
@@ -85,6 +103,8 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
 
   bool get _enSeguimiento => _url.contains('/seguimientoenvios');
 
+  bool get _revisar => widget.revisarOrdenes != null;
+
   void _quizasLeerSola() {
     if (_enSeguimiento) _yaFueASeguimiento = false;
     if (!_leerAlLlegar || _leyendo || !_enSeguimiento) return;
@@ -98,7 +118,8 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     // Tras el primer frame: Riverpod no deja refrescar un provider mientras
     // se construye la pantalla.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _datosPrecargados ??= _cargarDatos();
+      // Revisar no usa pendientes ni órdenes guardadas.
+      if (mounted && !_revisar) _datosPrecargados ??= _cargarDatos();
     });
     // Solo en una compilación de diagnóstico
     // (--dart-define=INSPECCIONAR_WEB=true): deja ver la página desde la
@@ -165,6 +186,10 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
       _leyendo = true;
       _progreso = null;
     });
+    if (_revisar) {
+      await _revisarEnvios(web, sola: sola);
+      return;
+    }
     // Primero las ya guardadas: a esas el JS no les abre "Ver detalle".
     // Pendientes también hace falta cargado: si no, ninguna venta se propone.
     final precargados = _datosPrecargados;
@@ -256,6 +281,76 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
     );
     if (!mounted || elegidos == null || elegidos.isEmpty) return;
     Navigator.of(context).pop(elegidos);
+  }
+
+  /// Modo revisión: lee solo las órdenes (rápido, sin "Ver detalle") y
+  /// devuelve cuáles ya no están en Seguimiento. Una lectura dudosa avisa y
+  /// no devuelve nada; Seguimiento vacío pide confirmar antes.
+  Future<void> _revisarEnvios(
+    InAppWebViewController web, {
+    required bool sola,
+  }) async {
+    final nLectura = ++_nLectura;
+    LecturaShalomPro lectura;
+    var fallo = false;
+    try {
+      final r = await web.callAsyncJavaScript(
+        functionBody: jsLeerShalomPro,
+        arguments: {'lectura': '$nLectura', 'sinDetalle': true},
+      ).timeout(const Duration(seconds: 60));
+      lectura = lecturaDeShalomPro(r?.value?.toString());
+      fallo = r?.error != null;
+    } catch (_) {
+      lectura = const LecturaShalomPro();
+      fallo = true;
+      web
+          .evaluateJavascript(source: jsCortarLecturaShalomPro)
+          .catchError((_) => null);
+    }
+    if (!mounted) return;
+    setState(() {
+      _leyendo = false;
+      _progreso = null;
+    });
+    if (sola && lectura.sesionCerrada) {
+      _leerAlLlegar = true;
+      return;
+    }
+    final res = revisarRecogidos(
+      lectura,
+      ordenes: widget.revisarOrdenes!,
+      fallo: fallo,
+      enSeguimiento: _enSeguimiento,
+    );
+    if (!res.ok) {
+      _aviso(res.error!);
+      return;
+    }
+    if (res.requiereConfirmar) {
+      final n = res.recogidas.length;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('No vi envíos en Seguimiento'),
+          content: Text(n == 0
+              ? '¿No tienes envíos en camino?'
+              : '¿No tienes envíos en camino? Se marcará${n == 1 ? '' : 'n'} '
+                  '$n pedido${n == 1 ? '' : 's'} como recogido${n == 1 ? '' : 's'}.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Sí, todos recogidos'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || ok != true) return;
+    }
+    Navigator.of(context).pop(res);
   }
 
   void _irASeguimiento({bool leerAlLlegar = false}) {
@@ -517,16 +612,24 @@ class _ShalomProScreenState extends ConsumerState<ShalomProScreen> {
                   // Siempre activo: si Shalom cambia la dirección de la
                   // página, la lectura sigue funcionando y el aviso orienta.
                   onPressed: _leyendo || _errorCarga != null ? null : _leer,
-                  icon: const Icon(Icons.download_rounded, size: 18),
+                  icon: Icon(
+                      _revisar
+                          ? Icons.fact_check_outlined
+                          : Icons.download_rounded,
+                      size: 18),
                   label: Text(_leyendo
                       ? switch (_progreso) {
                           (final n, final total) =>
                             'Leyendo detalle $n de $total…',
                           null => 'Leyendo envíos…',
                         }
-                      : _enSeguimiento
-                          ? 'Leer envíos'
-                          : 'Leer envíos (abre Seguimiento de envíos)'),
+                      : _revisar
+                          ? (_enSeguimiento
+                              ? 'Revisar envíos'
+                              : 'Revisar envíos (abre Seguimiento de envíos)')
+                          : _enSeguimiento
+                              ? 'Leer envíos'
+                              : 'Leer envíos (abre Seguimiento de envíos)'),
                 ),
               ),
             ),

@@ -41,6 +41,8 @@ class VentaResponse with _$VentaResponse {
     @JsonKey(name: 'shalom_orden',   fromJson: _toStrNullable)                String? shalomOrden,
     @JsonKey(name: 'shalom_codigo',  fromJson: _toStrNullable)                String? shalomCodigo,
     @JsonKey(name: 'shalom_clave',   fromJson: _toStrNullable)                String? shalomClave,
+    // Día (yyyy-mm-dd, Lima) en que se marcó Entregado; vacío en ventas viejas.
+    @JsonKey(name: 'fecha_entregado', fromJson: _toStrNullable)               String? fechaEntregado,
     // Solo viene en GET /ventas/por-agradecer: compras distintas del cliente.
     @JsonKey(name: 'compras_cliente', fromJson: _toIntNullable)               int?    comprasCliente,
   }) = _VentaResponse;

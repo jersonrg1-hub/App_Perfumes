@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/core/utils/agradecer_cuando.dart';
 import 'package:perfuteca/core/utils/antiguedad_venta.dart';
 import 'package:perfuteca/core/utils/mensaje_agradecimiento.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
+import 'package:perfuteca/features/ventas/providers/agradecer_shalom_provider.dart';
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';
+import 'package:perfuteca/features/ventas/screens/shalom_pro_screen.dart';
 import 'package:perfuteca/features/ventas/widgets/selector_grupo_envio.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/theme/app_colors.dart';
@@ -37,6 +40,53 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
 
   // Evita doble-tap en "Omitir todas" mientras corren los PUT.
   bool _omitiendoVencidas = false;
+
+  /// Sección "Más adelante" desplegada.
+  bool _masAdelanteAbierto = false;
+
+  /// Shalom Pro abierto para revisar (evita abrirlo dos veces).
+  bool _revisandoShalom = false;
+
+  /// Abre Shalom Pro, revisa cuáles de las Shalom por agradecer ya no están
+  /// en Seguimiento (= recogidas) y lo guarda en el celular.
+  Future<void> _revisarShalom(List<OrdenAgrupada> shalom) async {
+    if (_revisandoShalom) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final ordenes = {
+      for (final o in shalom)
+        if (tieneOrdenShalom(o)) claveShalom(o): o.shalomCodigo,
+    };
+    if (ordenes.isEmpty) {
+      messenger.showSnackBar(const SnackBar(
+        content: Text('Ningún pedido tiene N° de orden guardado: márcalos '
+            'con "Ya lo recogió".'),
+      ));
+      return;
+    }
+    setState(() => _revisandoShalom = true);
+    final res = await revisarEnShalomPro(context, ordenes);
+    if (!mounted) return;
+    setState(() => _revisandoShalom = false);
+    if (res == null) return;
+    await ref.read(revisionShalomProvider.notifier).aplicar(
+      res,
+      vigentes: {for (final o in shalom) claveShalom(o)},
+    );
+    final r = res.recogidas.length;
+    final c = res.enCamino.length;
+    messenger.showSnackBar(SnackBar(
+      content: Text('$r recogido${r == 1 ? '' : 's'} · $c en camino'),
+    ));
+  }
+
+  /// "Ya lo recogió" a mano (pedido Shalom sin N° de orden).
+  void _marcarRecogido(OrdenAgrupada o, List<OrdenAgrupada> shalom) {
+    HapticFeedback.selectionClick();
+    ref.read(revisionShalomProvider.notifier).marcarRecogido(
+      claveShalom(o),
+      vigentes: {for (final x in shalom) claveShalom(x)},
+    );
+  }
 
   /// Omite en lote las órdenes con [diasAgradecimientoVencido]+ días.
   /// Mismo patrón optimista que _AgradecerCard._resolver: ocultar, marcar,
@@ -120,7 +170,7 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
       ),
       data: (datos) {
         // Más recientes primero — se agradece lo último que se entregó.
-        final (:ordenes, :vencidas, :porEnvio) = datos;
+        final (:ordenes, :vencidas, :porEnvio, :espera) = datos;
 
         if (ordenes.isEmpty) {
           return _Vacio(
@@ -130,21 +180,83 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
           );
         }
 
+        bool listo(OrdenAgrupada o) =>
+            (espera[o.idCompra]?.tipo ?? EsperaAgradecer.listo) ==
+            EsperaAgradecer.listo;
+
         // Separadas como en Pendientes: Motorizado / Shalom (/ Otros).
         final grupos = porEnvio.grupos;
-        final grupo = porEnvio.activo(ref.watch(grupoAgradecerElegidoProvider));
+        // Sin elección: el primer grupo con algo para hoy (si no hay, el
+        // primero con pedidos).
+        final elegido = ref.watch(grupoAgradecerElegidoProvider);
+        final grupo = elegido == null
+            ? grupos.firstWhere(
+                (g) => porEnvio.de(g).any(listo),
+                orElse: () => porEnvio.activo(null),
+              )
+            : porEnvio.activo(elegido);
         final delGrupo = porEnvio.de(grupo);
+        final paraHoy = delGrupo.where(listo).toList();
+        // Más adelante: primero las que tocan antes.
+        final masAdelante = delGrupo.where((o) => !listo(o)).toList()
+          ..sort((a, b) => (espera[a.idCompra]?.desde ?? DateTime(9999))
+              .compareTo(espera[b.idCompra]?.desde ?? DateTime(9999)));
         final vencidasGrupo =
             vencidas.where((o) => GrupoEnvio.de(o.tipoEnvio) == grupo).toList();
-        // Banner arriba como item 0 de la lista, solo si hay vencidas.
-        final offset = vencidasGrupo.isEmpty ? 0 : 1;
+        final esShalom = grupo == GrupoEnvio.shalom;
+        final ultimaRevision =
+            ref.watch(revisionShalomProvider).valueOrNull?.ultima;
+
+        final hijos = <Widget>[
+          if (vencidasGrupo.isNotEmpty)
+            _VencidasBanner(
+              cantidad: vencidasGrupo.length,
+              procesando: _omitiendoVencidas,
+              onOmitir: () => _omitirVencidas(vencidasGrupo),
+            ),
+          if (esShalom && delGrupo.isNotEmpty)
+            _RevisarShalom(
+              ultima: ultimaRevision,
+              revisando: _revisandoShalom,
+              onRevisar: () => _revisarShalom(delGrupo),
+            ),
+          for (final (i, o) in paraHoy.indexed)
+            StaggeredListItem(
+              key: ValueKey(o.idCompra),
+              id: o.idCompra,
+              index: i,
+              yaAnimadas: _yaAnimadas,
+              child: _AgradecerCard(orden: o),
+            ),
+          if (paraHoy.isEmpty && masAdelante.isNotEmpty) const _NadaHoy(),
+          if (masAdelante.isNotEmpty) ...[
+            _MasAdelanteHeader(
+              cantidad: masAdelante.length,
+              abierto: _masAdelanteAbierto,
+              onTap: () =>
+                  setState(() => _masAdelanteAbierto = !_masAdelanteAbierto),
+            ),
+            if (_masAdelanteAbierto)
+              for (final o in masAdelante)
+                _EsperaCard(
+                  key: ValueKey('espera-${o.idCompra}'),
+                  orden: o,
+                  espera: espera[o.idCompra]!,
+                  hoy: ref.watch(hoyProvider),
+                  onRecogido: () => _marcarRecogido(o, delGrupo),
+                ),
+          ],
+        ];
 
         return Column(
           children: [
             SelectorGrupoEnvio(
               grupos: grupos,
               seleccionado: grupo,
-              conteo: {for (final g in grupos) g: porEnvio.de(g).length},
+              // Cuenta lo que se puede agradecer hoy en cada grupo.
+              conteo: {
+                for (final g in grupos) g: porEnvio.de(g).where(listo).length
+              },
               onChanged: (g) =>
                   ref.read(grupoAgradecerElegidoProvider.notifier).state = g,
             ),
@@ -158,30 +270,13 @@ class _AgradecerScreenState extends ConsumerState<AgradecerScreen> {
                   : RefreshIndicator(
                       color: AppColors.primary,
                       onRefresh: onRefresh,
-                      child: ListView.builder(
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.symmetric(
                           horizontal: AppSpacing.md,
                           vertical: AppSpacing.sm,
                         ),
-                        itemCount: delGrupo.length + offset,
-                        itemBuilder: (_, idx) {
-                          if (idx < offset) {
-                            return _VencidasBanner(
-                              cantidad: vencidasGrupo.length,
-                              procesando: _omitiendoVencidas,
-                              onOmitir: () => _omitirVencidas(vencidasGrupo),
-                            );
-                          }
-                          final i = idx - offset;
-                          final id = delGrupo[i].idCompra;
-                          return StaggeredListItem(
-                            key: ValueKey(id),
-                            id: id,
-                            index: i,
-                            yaAnimadas: _yaAnimadas,
-                            child: _AgradecerCard(orden: delGrupo[i]),
-                          );
-                        },
+                        children: hijos,
                       ),
                     ),
             ),
@@ -225,6 +320,85 @@ class _Vacio extends StatelessWidget {
   }
 }
 
+/// Oculta la tarjeta, marca [valor] en el backend y ofrece Deshacer.
+/// Patrón de Pendientes: container + messenger capturados ANTES del hide,
+/// porque la tarjeta se desmonta en el mismo frame y su WidgetRef deja
+/// de ser usable.
+Future<void> _resolverAgradecimiento(
+  BuildContext context,
+  OrdenAgrupada orden,
+  String valor, {
+  bool abrirWhatsApp = false,
+}) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final messenger = ScaffoldMessenger.of(context);
+  final removidos = container.read(agradecimientoRemovidosProvider.notifier);
+  final notifier = container.read(agradecimientoProvider.notifier);
+
+  if (abrirWhatsApp) {
+    await abrirWhatsAppBusiness(
+      celular: orden.celular,
+      alias: orden.alias,
+      mensaje: mensajeAgradecimiento(
+        comprador: orden.comprador,
+        cantidad: orden.items.length,
+        recurrente: orden.esClienteRecurrente,
+        tipoEnvio: orden.tipoEnvio,
+      ),
+    );
+  }
+
+  removidos.update((s) => {...s, orden.idCompra});
+
+  final ok = await notifier.marcar(
+    idVenta: orden.idCompra,
+    valor: valor,
+    filasSheet: orden.filas,
+  );
+
+  if (!ok) {
+    removidos.update((s) => {...s}..remove(orden.idCompra));
+    container.invalidate(porAgradecerProvider);
+    messenger.showSnackBar(const SnackBar(
+      content: Text('Error al guardar el agradecimiento'),
+      backgroundColor: AppColors.error,
+    ));
+    return;
+  }
+
+  messenger.showSnackBar(SnackBar(
+    // Más largo que el default (4s): con "Enviado" el SnackBar aparece
+    // mientras la usuaria está dentro de WhatsApp, y debe seguir ahí al
+    // volver para poder deshacer si no llegó a enviar el mensaje.
+    duration: const Duration(seconds: 8),
+    persist: false,
+    content: Text(valor == 'Enviado'
+        ? 'Agradecimiento enviado · #${orden.idCompra}'
+        : 'Omitido · #${orden.idCompra}'),
+    action: SnackBarAction(
+      label: 'Deshacer',
+      onPressed: () async {
+        removidos.update((s) => {...s}..remove(orden.idCompra));
+        final okUndo = await notifier.marcar(
+          idVenta: orden.idCompra,
+          valor: 'Pendiente',
+          filasSheet: orden.filas,
+        );
+        // Refetch siempre: si la lista se recargó entre el envío y el
+        // deshacer, la orden ya no está en los datos en memoria y quitarla
+        // de "removidos" no basta para que reaparezca.
+        container.invalidate(porAgradecerProvider);
+        if (!okUndo) {
+          messenger.showSnackBar(const SnackBar(
+            content: Text('No se pudo deshacer'),
+            backgroundColor: AppColors.error,
+          ));
+        }
+      },
+    ),
+  ));
+}
+
 class _AgradecerCard extends ConsumerStatefulWidget {
   const _AgradecerCard({required this.orden});
   final OrdenAgrupada orden;
@@ -237,83 +411,12 @@ class _AgradecerCardState extends ConsumerState<_AgradecerCard> {
   // Evita doble-tap mientras se abre WhatsApp / responde el API.
   bool _procesando = false;
 
-  /// Oculta la tarjeta, marca [valor] en el backend y ofrece Deshacer.
-  /// Patrón de Pendientes: container + messenger capturados ANTES del hide,
-  /// porque la tarjeta se desmonta en el mismo frame y su WidgetRef deja
-  /// de ser usable.
   Future<void> _resolver(String valor, {bool abrirWhatsApp = false}) async {
     if (_procesando) return;
     _procesando = true;
-
-    final orden = widget.orden;
-    final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = ScaffoldMessenger.of(context);
-    final removidos = container.read(agradecimientoRemovidosProvider.notifier);
-    final notifier = container.read(agradecimientoProvider.notifier);
-
-    if (abrirWhatsApp) {
-      await abrirWhatsAppBusiness(
-        celular: orden.celular,
-        alias: orden.alias,
-        mensaje: mensajeAgradecimiento(
-          comprador: orden.comprador,
-          cantidad: orden.items.length,
-          recurrente: orden.esClienteRecurrente,
-          tipoEnvio: orden.tipoEnvio,
-        ),
-      );
-    }
-
-    removidos.update((s) => {...s, orden.idCompra});
-
-    final ok = await notifier.marcar(
-      idVenta: orden.idCompra,
-      valor: valor,
-      filasSheet: orden.filas,
-    );
+    await _resolverAgradecimiento(context, widget.orden, valor,
+        abrirWhatsApp: abrirWhatsApp);
     _procesando = false;
-
-    if (!ok) {
-      removidos.update((s) => {...s}..remove(orden.idCompra));
-      container.invalidate(porAgradecerProvider);
-      messenger.showSnackBar(const SnackBar(
-        content: Text('Error al guardar el agradecimiento'),
-        backgroundColor: AppColors.error,
-      ));
-      return;
-    }
-
-    messenger.showSnackBar(SnackBar(
-      // Más largo que el default (4s): con "Enviado" el SnackBar aparece
-      // mientras la usuaria está dentro de WhatsApp, y debe seguir ahí al
-      // volver para poder deshacer si no llegó a enviar el mensaje.
-      duration: const Duration(seconds: 8),
-      persist: false,
-      content: Text(valor == 'Enviado'
-          ? 'Agradecimiento enviado · #${orden.idCompra}'
-          : 'Omitido · #${orden.idCompra}'),
-      action: SnackBarAction(
-        label: 'Deshacer',
-        onPressed: () async {
-          removidos.update((s) => {...s}..remove(orden.idCompra));
-          final okUndo = await notifier.marcar(
-            idVenta: orden.idCompra,
-            valor: 'Pendiente',
-            filasSheet: orden.filas,
-          );
-          // Refetch siempre: si la lista se recargó entre el envío y el
-          // deshacer, la orden ya no está en los datos en memoria y quitarla
-          // de "removidos" no basta para que reaparezca.
-          container.invalidate(porAgradecerProvider);
-          if (!okUndo) {
-            messenger.showSnackBar(const SnackBar(
-              content: Text('No se pudo deshacer'),
-              backgroundColor: AppColors.error,
-            ));
-          }
-        },
-      ),
-    ));
   }
 
   @override
@@ -684,6 +787,280 @@ class _AntiguedadChip extends StatelessWidget {
             style: AppTextStyles.bodySmall.copyWith(color: texto),
           ),
         ],
+      ),
+    );
+  }
+}
+
+const _diasSemana = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+
+/// 'hoy 16:30' · 'ayer 16:30' · '15/12 16:30'.
+String _cuando(DateTime t, DateTime ahora) {
+  final hora =
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  final dias = DateTime(ahora.year, ahora.month, ahora.day)
+      .difference(DateTime(t.year, t.month, t.day))
+      .inDays;
+  if (dias == 0) return 'hoy $hora';
+  if (dias == 1) return 'ayer $hora';
+  return '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')} $hora';
+}
+
+/// Texto del motivo por el que una orden aún no se agradece.
+String _motivo(Espera e, DateTime hoy) {
+  switch (e.tipo) {
+    case EsperaAgradecer.desde:
+      final d = e.desde!;
+      final manana = DateTime(hoy.year, hoy.month, hoy.day + 1);
+      if (d == manana) return 'Desde mañana';
+      return 'Desde el ${_diasSemana[d.weekday - 1]} ${d.day}';
+    case EsperaAgradecer.enCamino:
+      return 'En camino';
+    case EsperaAgradecer.sinRevisar:
+      return 'Sin revisar';
+    case EsperaAgradecer.sinOrden:
+      return 'Sin N° de orden';
+    case EsperaAgradecer.listo:
+      return 'Listo';
+  }
+}
+
+/// Shalom: botón para revisar en Shalom Pro quién ya recogió.
+class _RevisarShalom extends StatelessWidget {
+  const _RevisarShalom({
+    required this.ultima,
+    required this.revisando,
+    required this.onRevisar,
+  });
+
+  final DateTime? ultima;
+  final bool revisando;
+  final VoidCallback onRevisar;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            onPressed: revisando ? null : onRevisar,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primaryDark,
+              side: const BorderSide(color: AppColors.primaryLight),
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+              ),
+            ),
+            icon: const Icon(Icons.fact_check_outlined, size: 18),
+            label: const Text('Revisar en Shalom Pro'),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            ultima == null
+                ? 'Aún no revisas quién ya recogió su pedido'
+                : 'Última revisión: ${_cuando(ultima!, DateTime.now())}',
+            textAlign: TextAlign.center,
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Grupo sin nada para hoy pero con pedidos esperando.
+class _NadaHoy extends StatelessWidget {
+  const _NadaHoy();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
+      child: Column(
+        children: [
+          const Icon(Icons.favorite_border_rounded,
+              size: 32, color: AppColors.primaryLight),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            'Nada para agradecer hoy',
+            style: AppTextStyles.body.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Los pedidos de abajo aparecerán aquí cuando toque',
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Encabezado plegable "Más adelante (N)".
+class _MasAdelanteHeader extends StatelessWidget {
+  const _MasAdelanteHeader({
+    required this.cantidad,
+    required this.abierto,
+    required this.onTap,
+  });
+
+  final int cantidad;
+  final bool abierto;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xs, vertical: AppSpacing.md),
+        child: Row(
+          children: [
+            const Icon(Icons.schedule_rounded,
+                size: 18, color: AppColors.textMuted),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                'Más adelante ($cantidad)',
+                style: AppTextStyles.body.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+            AnimatedRotation(
+              turns: abierto ? 0.5 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: const Icon(Icons.expand_more_rounded,
+                  color: AppColors.textMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tarjeta compacta de un pedido que aún no toca agradecer. Sin WhatsApp:
+/// no se agradece antes de tiempo. "Omitir" sí; "Ya lo recogió" solo si es
+/// Shalom sin N° de orden (no se puede revisar en Shalom Pro).
+class _EsperaCard extends StatefulWidget {
+  const _EsperaCard({
+    super.key,
+    required this.orden,
+    required this.espera,
+    required this.hoy,
+    required this.onRecogido,
+  });
+
+  final OrdenAgrupada orden;
+  final Espera espera;
+  final DateTime hoy;
+  final VoidCallback onRecogido;
+
+  @override
+  State<_EsperaCard> createState() => _EsperaCardState();
+}
+
+class _EsperaCardState extends State<_EsperaCard> {
+  bool _procesando = false;
+
+  Future<void> _omitir() async {
+    if (_procesando) return;
+    _procesando = true;
+    await _resolverAgradecimiento(context, widget.orden, 'Omitido');
+    _procesando = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final orden = widget.orden;
+    final n = orden.items.length;
+    final sinOrden = widget.espera.tipo == EsperaAgradecer.sinOrden;
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, AppSpacing.sm, AppSpacing.sm, AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        border: Border.all(color: AppColors.surfaceVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  orden.comprador ?? '—',
+                  style: AppTextStyles.body.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              _MotivoChip(texto: _motivo(widget.espera, widget.hoy)),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '#${orden.idCompra} · ${_fechaCorta(orden.fecha)} · '
+            '$n decant${n != 1 ? 's' : ''}',
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: _omitir,
+                style:
+                    TextButton.styleFrom(foregroundColor: AppColors.textMuted),
+                child: const Text('Omitir'),
+              ),
+              if (sinOrden)
+                TextButton.icon(
+                  onPressed: widget.onRecogido,
+                  style: TextButton.styleFrom(
+                      foregroundColor: AppColors.primaryDark),
+                  icon: const Icon(Icons.check_rounded, size: 16),
+                  label: const Text('Ya lo recogió'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MotivoChip extends StatelessWidget {
+  const _MotivoChip({required this.texto});
+  final String texto;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm, vertical: AppSpacing.xs / 2),
+      decoration: BoxDecoration(
+        color: AppColors.primaryPale,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+      ),
+      child: Text(
+        texto,
+        style: AppTextStyles.bodySmall.copyWith(color: AppColors.primaryDark),
       ),
     );
   }

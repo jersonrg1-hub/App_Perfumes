@@ -26,6 +26,7 @@ _$VentaResponseImpl _$$VentaResponseImplFromJson(Map<String, dynamic> json) =>
       shalomOrden: _toStrNullable(json['shalom_orden']),
       shalomCodigo: _toStrNullable(json['shalom_codigo']),
       shalomClave: _toStrNullable(json['shalom_clave']),
+      fechaEntregado: _toStrNullable(json['fecha_entregado']),
       comprasCliente: _toIntNullable(json['compras_cliente']),
     );
 
@@ -49,6 +50,7 @@ Map<String, dynamic> _$$VentaResponseImplToJson(_$VentaResponseImpl instance) =>
       'shalom_orden': instance.shalomOrden,
       'shalom_codigo': instance.shalomCodigo,
       'shalom_clave': instance.shalomClave,
+      'fecha_entregado': instance.fechaEntregado,
       'compras_cliente': instance.comprasCliente,
     };
 

@@ -189,17 +189,14 @@ class _PendientesBadge extends ConsumerWidget {
 }
 
 
-/// Badge de órdenes por agradecer — descuenta las ya ocultadas optimistamente.
+/// Badge de órdenes que se pueden agradecer hoy — sin las que esperan su día
+/// (Motorizado) o que el cliente aún no recoge (Shalom), ni las ya ocultadas.
 class _AgradecerBadge extends ConsumerWidget {
   const _AgradecerBadge();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ids = ref.watch(porAgradecerProvider.select(
-      (a) => (a.valueOrNull ?? const []).map((v) => v.idCompra).toSet(),
-    ));
-    final removidos = ref.watch(agradecimientoRemovidosProvider);
-    final count = ids.difference(removidos).length;
+    final count = ref.watch(agradecerHoyConteoProvider);
     return Badge(
       isLabelVisible: count > 0,
       backgroundColor: AppColors.whatsappDark,

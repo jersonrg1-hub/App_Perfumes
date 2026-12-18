@@ -234,4 +234,44 @@ def test_por_agradecer_incluye_compras_del_cliente(monkeypatch):
     monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: df)
     r = ventas_route.listar_por_agradecer(repo=None)
     por_fila = {v["fila_sheet"]: v["compras_cliente"] for v in r}
-    assert por_fila == {2: 2, 3: 2, 5: 1}
+    # V001 es la primera compra de Ana: la V002 posterior no la vuelve
+    # "recurrente" (el mensaje diría "qué alegría tenerte de vuelta").
+    assert por_fila == {2: 1, 3: 1, 5: 1}
+
+
+def _venta(id_compra, celular, fila, agradecido="Pendiente"):
+    return {"ID_Compra": id_compra, "Celular": celular, "Comprador": "X",
+            "ID_Perfume": "P1", "Estado": "Entregado",
+            "Agradecido": agradecido, "fila_sheet": fila}
+
+
+def test_por_agradecer_cuenta_compras_hasta_este_pedido(monkeypatch):
+    df = pd.DataFrame([
+        _venta("V001", "911111111", 2, agradecido="Enviado"),
+        _venta("V002", "911111111", 3),
+    ])
+    monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: df)
+    r = ventas_route.listar_por_agradecer(repo=None)
+    assert [v["compras_cliente"] for v in r] == [2]
+
+
+def test_por_agradecer_celular_vacio_no_es_recurrente(monkeypatch):
+    # Ventas sin celular no son del mismo cliente aunque compartan "".
+    df = pd.DataFrame([
+        _venta("V001", "", 2, agradecido="Enviado"),
+        _venta("V002", "nan", 3, agradecido="Enviado"),
+        _venta("V003", "", 4),
+    ])
+    monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: df)
+    r = ventas_route.listar_por_agradecer(repo=None)
+    assert [v["compras_cliente"] for v in r] == [1]
+
+
+def test_por_agradecer_celular_con_formato_distinto_es_el_mismo(monkeypatch):
+    df = pd.DataFrame([
+        _venta("V001", "+51 911 111 111", 2, agradecido="Enviado"),
+        _venta("V002", "911-111-111", 3),
+    ])
+    monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: df)
+    r = ventas_route.listar_por_agradecer(repo=None)
+    assert [v["compras_cliente"] for v in r] == [2]

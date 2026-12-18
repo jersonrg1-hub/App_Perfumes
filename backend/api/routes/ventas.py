@@ -14,6 +14,7 @@ Flujo de POST /ventas/:
     → invalida cache ventas + catálogo (stock cambió)
     → retorna VentaRegistrada(id_compra="V042")
 """
+import re
 import threading
 from datetime import date
 from typing import Optional
@@ -201,15 +202,32 @@ def listar_por_agradecer(repo: SheetsRepository = Depends(get_repo)):
     if res.empty:
         return []
 
-    # Compras distintas (ID_Compra) del cliente en todo el historial no anulado
-    # (fetch_sales ya excluye anuladas) — Flutter usa >1 para el mensaje de
-    # "qué alegría tenerte de vuelta".
+    # Compras distintas (ID_Compra) del cliente hasta este pedido inclusive,
+    # en el historial no anulado (fetch_sales ya excluye anuladas) — Flutter
+    # usa >1 para el mensaje de "qué alegría tenerte de vuelta". Las ventas se
+    # agregan a la hoja en orden, así que la primera fila de cada compra dice
+    # cuál fue antes; las posteriores a este pedido no cuentan.
     if "Celular" in df.columns:
-        compras = df.groupby(df["Celular"].astype(str))["ID_Compra"].nunique()
-        res["Compras_Cliente"] = (
-            res["Celular"].astype(str).map(compras).fillna(1).astype(int)
+        claves = df["Celular"].map(_clave_cliente)
+        compras = (
+            pd.DataFrame({"clave": claves, "id": df["ID_Compra"], "fila": df["fila_sheet"]})
+            .dropna(subset=["clave"])
+            .groupby(["clave", "id"], as_index=False)["fila"].min()
         )
+        compras["n"] = compras.groupby("clave")["fila"].rank(method="first").astype(int)
+        n_por_compra = dict(zip(zip(compras["clave"], compras["id"]), compras["n"]))
+        res["Compras_Cliente"] = [
+            n_por_compra.get((c, i), 1)
+            for c, i in zip(claves.loc[res.index], res["ID_Compra"])
+        ]
     return df_to_json_list(res, snake=True)
+
+
+def _clave_cliente(celular) -> Optional[str]:
+    """Últimos 9 dígitos del celular: '+51 987 654 321' y '987654321' son el
+    mismo cliente. Sin dígitos (vacío, 'nan') → None: no se junta con nadie."""
+    digitos = re.sub(r"\D", "", str(celular or ""))
+    return digitos[-9:] if digitos else None
 
 
 @router.get(

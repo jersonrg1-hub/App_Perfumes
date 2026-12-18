@@ -53,8 +53,8 @@ from backend.repositories.sheets_repository import SheetsRepository, StockUpdate
 from backend.services.costos_service import MERMA_PCT
 from backend.core.config import (
     COL_AGRADECIDO_NUM, COL_COMPRADOR_NUM, COL_DIRECCION_NUM, COL_ESTADO_NUM,
-    COL_ESTADO_COT, COL_SHALOM_CLAVE_NUM, COL_SHALOM_CODIGO_NUM, COL_SHALOM_ORDEN_NUM,
-    es_decant,
+    COL_ESTADO_COT, COL_FECHA_ENTREGADO_NUM, COL_SHALOM_CLAVE_NUM,
+    COL_SHALOM_CODIGO_NUM, COL_SHALOM_ORDEN_NUM, es_decant, hoy_peru,
 )
 
 router = APIRouter(dependencies=[Depends(verify_api_key)])
@@ -407,11 +407,16 @@ def actualizar_estado_venta(
     else:
         _filas_de_la_venta(repo, id_venta, body.filas_sheet)
         cambios: dict[int, str] = {COL_ESTADO_NUM: body.nuevo_estado}
+        parche: dict[str, object] = {"Estado": body.nuevo_estado}
         if body.nuevo_estado == "Entregado":
             # Entra a la cola de "Agradecer" en la misma escritura batch —
             # sin round-trip extra a Sheets. Estado sigue "Entregado", así que
-            # estadísticas/ingresos no cambian.
+            # estadísticas/ingresos no cambian. La fecha (Lima) dice desde qué
+            # día agradecer un envío por motorizado; con apóstrofo queda texto.
+            hoy = hoy_peru().isoformat()
             cambios[COL_AGRADECIDO_NUM] = "Pendiente"
+            cambios[COL_FECHA_ENTREGADO_NUM] = f"'{hoy}"
+            parche.update({"Agradecido": "Pendiente", "Fecha_Entregado": hoy})
         try:
             repo.update_sales_multi_batch([
                 (fila, dict(cambios)) for fila in body.filas_sheet
@@ -421,10 +426,7 @@ def actualizar_estado_venta(
 
         # Mismo cambio ya escrito en Sheets, aplicado al caché — la recarga
         # de pendientes/agradecer/stats que pide Flutter sale de memoria.
-        parchear_cache_ventas(body.filas_sheet, {
-            "Estado": body.nuevo_estado,
-            **({"Agradecido": "Pendiente"} if body.nuevo_estado == "Entregado" else {}),
-        })
+        parchear_cache_ventas(body.filas_sheet, parche)
         invalidar_derivados_ventas()
 
     warning = None

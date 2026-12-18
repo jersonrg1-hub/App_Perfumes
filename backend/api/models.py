@@ -102,11 +102,13 @@ class VentaResponse(BaseModel):
     shalom_orden: Optional[str] = None
     shalom_codigo: Optional[str] = None
     shalom_clave: Optional[str] = None
+    fecha_entregado: Optional[str] = None  # yyyy-mm-dd o "" (antes de la columna)
     compras_cliente: Optional[int] = None  # solo en GET /por-agradecer
 
     @field_validator(
         "id_compra", "celular", "id_perfume", "comprador",
-        "shalom_orden", "shalom_codigo", "shalom_clave", mode="before",
+        "shalom_orden", "shalom_codigo", "shalom_clave", "fecha_entregado",
+        mode="before",
     )
     @classmethod
     def _coerce_str(cls, v):

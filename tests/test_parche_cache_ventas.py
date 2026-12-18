@@ -14,6 +14,7 @@ def _df():
         "ID_Compra":  ["V1", "V1", "V2"],
         "Estado":     ["Pendiente", "Pendiente", "Pendiente"],
         "Agradecido": ["", "", ""],
+        "Fecha_Entregado": ["", "", ""],
         "fila_sheet": [2, 3, 4],
     })
 

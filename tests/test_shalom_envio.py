@@ -28,7 +28,7 @@ def _cache_ventas_limpio():
 
 def test_columnas_shalom_van_despues_de_agradecido():
     assert COL_AGRADECIDO_NUM == 14
-    assert COLUMNAS_VENTAS[14:] == ["Shalom_Orden", "Shalom_Codigo", "Shalom_Clave"]
+    assert COLUMNAS_VENTAS[14:17] == ["Shalom_Orden", "Shalom_Codigo", "Shalom_Clave"]
     assert (COL_SHALOM_ORDEN_NUM, COL_SHALOM_CODIGO_NUM, COL_SHALOM_CLAVE_NUM) == (15, 16, 17)
 
 

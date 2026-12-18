@@ -96,7 +96,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 | PUT | `/api/v1/catalogo/{id}/stock` | X-API-Key | Ajustar Stock_ml (ml_delta +agrega/-quita, clamp a 0) |
 | GET | `/api/v1/ventas/` | X-API-Key | Lista ventas paginada (limit/offset/estado/fecha YYYY-MM-DD) |
 | GET | `/api/v1/ventas/pendientes` | X-API-Key | Solo ventas con Estado=Pendiente |
-| GET | `/api/v1/ventas/por-agradecer` | X-API-Key | Entregadas con Agradecido=Pendiente |
+| GET | `/api/v1/ventas/por-agradecer` | X-API-Key | Entregadas con Agradecido=Pendiente; `compras_cliente` = compras del cliente hasta ese pedido (celular por últimos 9 dígitos, sin celular = 1) |
 | GET | `/api/v1/ventas/cliente/{celular}` | X-API-Key | Historial + datos cliente para autocompletar |
 | POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |
 | PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente + Fecha_Entregado=hoy (Lima) |

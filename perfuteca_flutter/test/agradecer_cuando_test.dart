@@ -253,7 +253,21 @@ void main() {
       expect(a.desde, DesdeCuando.recogio);
     });
 
-    test('Shalom sin día de recogida: cuenta desde la venta', () {
+    test('Shalom sin día de recogida: cuenta desde que se dejó en Shalom', () {
+      final a = antiguedadAgradecer(
+        _orden(
+            tipo: 'Shalom',
+            fecha: '2026-11-20',
+            fechaEntregado: '2026-12-14',
+            shalomOrden: '100000001'),
+        hoy: _d(17),
+        recogidaEl: const {},
+      )!;
+      expect(a.dias, 3);
+      expect(a.desde, DesdeCuando.envio);
+    });
+
+    test('Shalom sin día de recogida ni Fecha_Entregado: desde la venta', () {
       final a = antiguedadAgradecer(
         _orden(tipo: 'Shalom', fecha: '2026-12-01', shalomOrden: '100000001'),
         hoy: _d(17),

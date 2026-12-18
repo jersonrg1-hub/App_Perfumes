@@ -172,4 +172,125 @@ void main() {
     expect(datos.antiguedad['M1']!.dias, 16);
     expect(datos.antiguedad['M2']!.dias, 0);
   });
+
+  test('vencidas no incluye Shalom que el cliente aún no recoge', () async {
+    const ventas = [
+      // Vendida hace casi un mes y sigue en camino: no se puede omitir en
+      // lote, todavía toca agradecerla cuando la recoja.
+      VentaResponse(
+          idCompra: 'S1',
+          fecha: '2026-11-20',
+          filaSheet: 2,
+          tipoEnvio: 'Shalom',
+          shalomOrden: '100000001'),
+      // Sin revisar y sin N° de orden: tampoco.
+      VentaResponse(
+          idCompra: 'S2',
+          fecha: '2026-11-21',
+          filaSheet: 3,
+          tipoEnvio: 'Shalom',
+          shalomOrden: '100000002'),
+      VentaResponse(
+          idCompra: 'S3',
+          fecha: '2026-11-22',
+          filaSheet: 4,
+          tipoEnvio: 'Shalom'),
+    ];
+    final container = ProviderContainer(overrides: [
+      porAgradecerProvider.overrideWith((ref) async => ventas),
+      relojProvider.overrideWithValue(() => DateTime(2026, 12, 17, 18)),
+    ]);
+    addTearDown(container.dispose);
+    container.listen(agradecerOrdenesProvider, (_, __) {});
+    await container.read(porAgradecerProvider.future);
+    await container.read(revisionShalomProvider.future);
+    await container.read(revisionShalomProvider.notifier).aplicar(
+      const ResultadoRevisionShalom(enCamino: {'100000001'}),
+      vigentes: {'100000001', '100000002'},
+    );
+
+    final datos = container.read(agradecerOrdenesProvider).requireValue;
+    expect(datos.vencidas, isEmpty);
+  });
+
+  group('agradecerVistaProvider', () {
+    Future<ProviderContainer> contenedor(List<VentaResponse> ventas,
+        {GrupoEnvio? elegido}) async {
+      final container = ProviderContainer(overrides: [
+        porAgradecerProvider.overrideWith((ref) async => ventas),
+        relojProvider.overrideWithValue(() => DateTime(2026, 12, 17, 18)),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(agradecerVistaProvider, (_, __) {});
+      await container.read(porAgradecerProvider.future);
+      await container.read(revisionShalomProvider.future);
+      if (elegido != null) {
+        container.read(grupoAgradecerElegidoProvider.notifier).state = elegido;
+      }
+      return container;
+    }
+
+    VentaResponse moto(String id, String entregado, int fila) => VentaResponse(
+        idCompra: id,
+        fecha: entregado,
+        fechaEntregado: entregado,
+        filaSheet: fila,
+        tipoEnvio: 'Motorizado');
+
+    test('Para hoy: primero las más cerca de vencer, las vencidas al final',
+        () async {
+      final c = await contenedor([
+        moto('M1', '2026-12-15', 2), // 2 días
+        moto('M2', '2026-12-01', 3), // 16 días: vencida
+        moto('M3', '2026-12-08', 4), // 9 días
+        moto('M4', '2026-12-17', 5), // hoy: más adelante (desde mañana)
+      ]);
+      final v = c.read(agradecerVistaProvider).requireValue;
+      expect(v.grupo, GrupoEnvio.motorizado);
+      expect(v.paraHoy.map((o) => o.idCompra), ['M3', 'M1', 'M2']);
+      expect(v.masAdelante.map((o) => o.idCompra), ['M4']);
+      expect(v.vencidas.map((o) => o.idCompra), ['M2']);
+      expect(v.conteoHoy[GrupoEnvio.motorizado], 3);
+      expect(v.conteoHoy[GrupoEnvio.shalom], 0);
+    });
+
+    test('sin elección: primer grupo con algo para hoy', () async {
+      final c = await contenedor([
+        moto('M4', '2026-12-17', 2), // desde mañana
+        const VentaResponse(
+            idCompra: 'X1', fecha: '2026-12-16', filaSheet: 3),
+      ]);
+      final v = c.read(agradecerVistaProvider).requireValue;
+      expect(v.grupo, GrupoEnvio.otros);
+      expect(v.paraHoy.map((o) => o.idCompra), ['X1']);
+    });
+
+    test('Shalom: por revisar solo las que tienen orden y no se recogieron',
+        () async {
+      final c = await contenedor([
+        const VentaResponse(
+            idCompra: 'S1',
+            fecha: '2026-12-15',
+            filaSheet: 2,
+            tipoEnvio: 'Shalom',
+            shalomOrden: '100000001',
+            shalomCodigo: 'CD7K'),
+        const VentaResponse(
+            idCompra: 'S2',
+            fecha: '2026-12-15',
+            filaSheet: 3,
+            tipoEnvio: 'Shalom'),
+      ], elegido: GrupoEnvio.shalom);
+      final v = c.read(agradecerVistaProvider).requireValue;
+      expect(v.grupo, GrupoEnvio.shalom);
+      expect(v.porRevisar, {'100000001': 'CD7K'});
+      expect(v.paraHoy, isEmpty);
+      expect(v.masAdelante.map((o) => o.idCompra), ['S1', 'S2']);
+    });
+
+    test('sin órdenes: vacia', () async {
+      final c = await contenedor(const []);
+      expect(c.read(agradecerVistaProvider).requireValue.vacia, isTrue);
+    });
+  });
 }

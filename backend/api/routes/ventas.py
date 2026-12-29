@@ -315,12 +315,21 @@ def registrar_venta(body: VentaRequest, repo: SheetsRepository = Depends(get_rep
 
     if body.id_cotizacion:
         with _conversion_lock:
-            df_cot = repo.fetch_quotes()  # fresco — el estado debe ser el actual
-            filas = df_cot[df_cot["ID_Cotizacion"].astype(str) == body.id_cotizacion]
-            if filas.empty:
+            # Fresco (no el caché): el estado debe ser el actual. find_quote
+            # lee solo las columnas ID y Estado, no la hoja entera.
+            try:
+                encontrada = repo.find_quote(body.id_cotizacion)
+            except Exception as e:
+                logger.error("[registrar_venta/conversion] leer %s: %s: %s",
+                             body.id_cotizacion, type(e).__name__, e)
+                raise HTTPException(
+                    status_code=503,
+                    detail="No se pudo leer la cotización. Intenta nuevamente.",
+                )
+            if encontrada is None:
                 raise HTTPException(status_code=404, detail="Cotización no encontrada")
-            fila_cot = filas.iloc[0]
-            estado_cot = str(fila_cot.get("Estado", "")).lower()
+            fila_cot_sheet, estado_actual = encontrada
+            estado_cot = estado_actual.lower()
             # Solo se puede convertir una cotización pendiente (Enviado/Confirmado).
             # No solo bloquea reconvertir una ya 'Aceptada' — una 'Anulado' tampoco
             # debe poder registrarse como venta: sin este chequeo,
@@ -330,7 +339,7 @@ def registrar_venta(body: VentaRequest, repo: SheetsRepository = Depends(get_rep
                 raise HTTPException(
                     status_code=409,
                     detail=f"Esta cotización no se puede convertir (estado actual: "
-                    f"{fila_cot.get('Estado', 'desconocido')})",
+                    f"{estado_actual or 'desconocido'})",
                 )
 
             def _marcar_aceptada_o_advertir(warning_base: str) -> Optional[str]:
@@ -340,7 +349,7 @@ def registrar_venta(body: VentaRequest, repo: SheetsRepository = Depends(get_rep
                 try:
                     repo.update_quote_status(
                         nuevo_estado="Aceptada",
-                        fila_sheet=int(fila_cot["fila_sheet"]),
+                        fila_sheet=fila_cot_sheet,
                         col_estado=COL_ESTADO_COT,
                     )
                     return None

@@ -165,4 +165,41 @@ void main() {
     await n.confirmar('A1');
     expect(fake.llamadas, hasLength(2));
   });
+
+  test('falla enviada al salir de la app: el snackbar tardío la recibe',
+      () async {
+    final c = crear(ok: false);
+    final n = c.read(cambioEstadoDiferidoProvider.notifier);
+
+    n.programar(_orden('A1'), 'Entregado');
+    await n.confirmarTodas();
+    final r = await n.confirmar('A1'); // snackbar al volver a la app
+
+    expect(r.ok, isFalse);
+    expect(fake.llamadas, hasLength(1));
+  });
+
+  test('warning enviado al salir de la app llega al snackbar tardío',
+      () async {
+    final c = crear(warning: 'no se pudo reponer el stock');
+    final n = c.read(cambioEstadoDiferidoProvider.notifier);
+
+    n.programar(_orden('A1'), 'Anulado');
+    await n.confirmarTodas();
+
+    expect((await n.confirmar('A1')).warning, 'no se pudo reponer el stock');
+  });
+
+  test('volver a programar tras un envío al salir llama al API de nuevo',
+      () async {
+    final c = crear(ok: false);
+    final n = c.read(cambioEstadoDiferidoProvider.notifier);
+
+    n.programar(_orden('A1'), 'Entregado');
+    await n.confirmarTodas(); // falla: la orden reaparece
+    n.programar(_orden('A1'), 'Entregado');
+    await n.confirmar('A1');
+
+    expect(fake.llamadas, hasLength(2));
+  });
 }

@@ -158,6 +158,7 @@ class CambioEstadoDiferidoNotifier extends Notifier<void> {
   /// false si la orden ya tiene un cambio en espera (doble tap).
   bool programar(OrdenAgrupada orden, String nuevoEstado) {
     if (_enEspera.containsKey(orden.idCompra)) return false;
+    _sinAvisar.remove(orden.idCompra); // de un envío anterior: ya no aplica
     _enEspera[orden.idCompra] = (estado: nuevoEstado, filas: orden.filas);
     ref
         .read(pendientesRemovidosProvider.notifier)
@@ -169,6 +170,12 @@ class CambioEstadoDiferidoNotifier extends Notifier<void> {
   /// snackbar que se cierra después de [confirmarTodas]) reusa la misma en
   /// vez de repetir el PUT.
   final Map<String, Future<ResultadoCambioEstado>> _enVuelo = {};
+
+  /// Resultado de lo que [confirmarTodas] envió sin snackbar que lo
+  /// muestre (la app estaba en segundo plano): lo recibe el [confirmar]
+  /// del snackbar al cerrarse, para que un error o un aviso (anulada sin
+  /// reponer stock) no se pierda.
+  final Map<String, ResultadoCambioEstado> _sinAvisar = {};
 
   /// Con el API ya en vuelo no hace nada: el cambio ya se está guardando.
   void deshacer(String idCompra) {
@@ -185,6 +192,8 @@ class CambioEstadoDiferidoNotifier extends Notifier<void> {
   Future<ResultadoCambioEstado> confirmar(String idCompra) {
     final enCurso = _enVuelo[idCompra];
     if (enCurso != null) return enCurso;
+    final yaEnviado = _sinAvisar.remove(idCompra);
+    if (yaEnviado != null) return Future.value(yaEnviado);
     final p = _enEspera[idCompra];
     if (p == null) return Future.value((ok: true, warning: null));
     return _enVuelo[idCompra] = _enviar(idCompra, p);
@@ -195,7 +204,7 @@ class CambioEstadoDiferidoNotifier extends Notifier<void> {
   /// perdía sin llegar al API. Secuencial (backend con 1 worker).
   Future<void> confirmarTodas() async {
     for (final id in _enEspera.keys.toList()) {
-      await confirmar(id);
+      _sinAvisar[id] = await confirmar(id);
     }
   }
 

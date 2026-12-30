@@ -140,8 +140,15 @@ class _ShellState extends ConsumerState<_Shell> with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
+        FocusManager.instance.primaryFocus?.unfocus();
       case AppLifecycleState.paused:
         FocusManager.instance.primaryFocus?.unfocus();
+        // Entregado/Anulado esperando su "Deshacer": se envían ya. Si
+        // Android cierra la app con el snackbar abierto, el cambio nunca
+        // llegaba al API. Se cierra el snackbar para que al volver no
+        // ofrezca un "Deshacer" que ya no deshace nada.
+        ref.read(cambioEstadoDiferidoProvider.notifier).confirmarTodas();
+        ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
       case AppLifecycleState.resumed:
         // Red de seguridad: al volver ningún campo tiene foco (se quitó al
         // salir); pedir al sistema que oculte el IME fuerza a Android a

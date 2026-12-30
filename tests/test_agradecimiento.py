@@ -275,3 +275,40 @@ def test_por_agradecer_celular_con_formato_distinto_es_el_mismo(monkeypatch):
     monkeypatch.setattr(ventas_route, "get_ventas_cached", lambda repo: df)
     r = ventas_route.listar_por_agradecer(repo=None)
     assert [v["compras_cliente"] for v in r] == [2]
+
+
+def _repo_con_estado(id_venta, estado):
+    repo = MagicMock()
+    repo.get_sale_rows_batch.side_effect = lambda filas: {
+        f: {"ID_Compra": id_venta, "Estado": estado} for f in filas
+    }
+    return repo
+
+
+def test_entregado_otra_vez_no_reabre_agradecimiento():
+    """Reintento / lista vieja: una venta ya entregada (quizá ya agradecida)
+    no vuelve a la cola de Agradecer ni cambia su Fecha_Entregado."""
+    repo = _repo_con_estado("V001", "Entregado")
+    body = EstadoVentaUpdate(nuevo_estado="Entregado", filas_sheet=[10, 11])
+    a, b, c = _sin_caches()
+    with a, b, c, patch.object(ventas_route, "parchear_cache_ventas") as parche:
+        res = ventas_route.actualizar_estado_venta("V001", body, repo=repo)
+
+    repo.update_sales_multi_batch.assert_not_called()
+    parche.assert_not_called()
+    assert res["estado"] == "Entregado"
+    assert res["warning"] is None
+
+
+def test_entregado_con_una_fila_aun_pendiente_si_escribe():
+    repo = MagicMock()
+    repo.get_sale_rows_batch.side_effect = lambda filas: {
+        10: {"ID_Compra": "V001", "Estado": "Entregado"},
+        11: {"ID_Compra": "V001", "Estado": "Pendiente"},
+    }
+    body = EstadoVentaUpdate(nuevo_estado="Entregado", filas_sheet=[10, 11])
+    a, b, c = _sin_caches()
+    with a, b, c, patch.object(ventas_route, "parchear_cache_ventas"):
+        ventas_route.actualizar_estado_venta("V001", body, repo=repo)
+
+    assert repo.update_sales_multi_batch.call_count == 1

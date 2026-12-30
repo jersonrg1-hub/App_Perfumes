@@ -398,7 +398,8 @@ def actualizar_estado_venta(
     app avise que hay que corregir el stock a mano.
 
     Siempre verifica (lectura fresca) que filas_sheet sigan siendo de
-    id_venta antes de escribir — 409 si no.
+    id_venta antes de escribir — 409 si no. Si todas las filas ya tienen
+    el estado pedido (Entregado/Pendiente), no escribe nada.
     """
     if body.nuevo_estado not in _ESTADOS_VALIDOS:
         raise HTTPException(
@@ -432,7 +433,12 @@ def actualizar_estado_venta(
                 if f.get("ID_Perfume") and f.get("Ml_Vendido") and es_decant(f["Ml_Vendido"])
             ]
     else:
-        _filas_de_la_venta(repo, id_venta, body.filas_sheet)
+        filas_actuales = _filas_de_la_venta(repo, id_venta, body.filas_sheet)
+        # Ya tiene ese estado (reintento tras timeout, lista vieja): no se
+        # reescribe. Re-marcar Entregado reabriría el agradecimiento (quizá
+        # ya Enviado) y movería Fecha_Entregado a hoy.
+        if all(f.get("Estado") == body.nuevo_estado for f in filas_actuales):
+            return {"id_venta": id_venta, "estado": body.nuevo_estado, "warning": None}
         cambios: dict[int, str] = {COL_ESTADO_NUM: body.nuevo_estado}
         parche: dict[str, object] = {"Estado": body.nuevo_estado}
         if body.nuevo_estado == "Entregado":

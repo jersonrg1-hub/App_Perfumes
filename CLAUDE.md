@@ -99,7 +99,7 @@ TZ_PERU = ZoneInfo("America/Lima")
 | GET | `/api/v1/ventas/por-agradecer` | X-API-Key | Entregadas con Agradecido=Pendiente; `compras_cliente` = compras del cliente hasta ese pedido (celular por últimos 9 dígitos, sin celular = 1) |
 | GET | `/api/v1/ventas/cliente/{celular}` | X-API-Key | Historial + datos cliente para autocompletar |
 | POST | `/api/v1/ventas/` | X-API-Key | Registrar venta (invalida cache ventas + catálogo + stats) |
-| PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente + Fecha_Entregado=hoy (Lima) |
+| PUT | `/api/v1/ventas/{id}/estado` | X-API-Key | Cambiar estado (usa fila_sheet del GET); Entregado → Agradecido=Pendiente + Fecha_Entregado=hoy (Lima); si todas las filas ya tienen ese estado no escribe nada (un reintento no reabre Agradecer) |
 | PUT | `/api/v1/ventas/{id}/agradecimiento` | X-API-Key | Agradecido = Enviado/Omitido/Pendiente |
 | PUT | `/api/v1/ventas/{id}/shalom` | X-API-Key | Guardar Nro. de orden, código y clave del envío Shalom en todas las filas de la orden (texto con apóstrofo) |
 | PUT | `/api/v1/ventas/{id}/datos` | X-API-Key | Corregir solo `comprador` y/o `direccion` (Title Case) en todas las filas de la orden |

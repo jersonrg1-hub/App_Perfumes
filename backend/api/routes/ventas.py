@@ -436,8 +436,12 @@ def actualizar_estado_venta(
         filas_actuales = _filas_de_la_venta(repo, id_venta, body.filas_sheet)
         # Ya tiene ese estado (reintento tras timeout, lista vieja): no se
         # reescribe. Re-marcar Entregado reabriría el agradecimiento (quizá
-        # ya Enviado) y movería Fecha_Entregado a hoy.
+        # ya Enviado) y movería Fecha_Entregado a hoy. Se invalida el caché:
+        # si el primer intento escribió en Sheets pero falló antes de
+        # parchearlo, la app seguiría viéndola Pendiente hasta el TTL.
         if all(f.get("Estado") == body.nuevo_estado for f in filas_actuales):
+            invalidar_cache_ventas()
+            invalidar_derivados_ventas()
             return {"id_venta": id_venta, "estado": body.nuevo_estado, "warning": None}
         cambios: dict[int, str] = {COL_ESTADO_NUM: body.nuevo_estado}
         parche: dict[str, object] = {"Estado": body.nuevo_estado}

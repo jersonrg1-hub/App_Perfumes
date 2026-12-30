@@ -291,11 +291,14 @@ def test_entregado_otra_vez_no_reabre_agradecimiento():
     repo = _repo_con_estado("V001", "Entregado")
     body = EstadoVentaUpdate(nuevo_estado="Entregado", filas_sheet=[10, 11])
     a, b, c = _sin_caches()
-    with a, b, c, patch.object(ventas_route, "parchear_cache_ventas") as parche:
+    with a as inv_ventas, b, c, \
+         patch.object(ventas_route, "parchear_cache_ventas") as parche:
         res = ventas_route.actualizar_estado_venta("V001", body, repo=repo)
 
     repo.update_sales_multi_batch.assert_not_called()
     parche.assert_not_called()
+    # Por si un intento anterior escribió en Sheets sin parchear el caché.
+    inv_ventas.assert_called_once()
     assert res["estado"] == "Entregado"
     assert res["warning"] is None
 

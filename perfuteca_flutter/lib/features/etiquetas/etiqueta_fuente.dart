@@ -12,7 +12,7 @@ class LogoAsset extends LogoFuente {
   const LogoAsset(this.asset);
   final String asset;
   @override
-  bool operator ==(Object o) => o is LogoAsset && o.asset == asset;
+  bool operator ==(Object other) => other is LogoAsset && other.asset == asset;
   @override
   int get hashCode => asset.hashCode;
 }
@@ -21,7 +21,7 @@ class LogoArchivo extends LogoFuente {
   const LogoArchivo(this.path);
   final String path;
   @override
-  bool operator ==(Object o) => o is LogoArchivo && o.path == path;
+  bool operator ==(Object other) => other is LogoArchivo && other.path == path;
   @override
   int get hashCode => path.hashCode;
 }
@@ -30,7 +30,7 @@ class LogoTexto extends LogoFuente {
   const LogoTexto(this.texto);
   final String texto;
   @override
-  bool operator ==(Object o) => o is LogoTexto && o.texto == texto;
+  bool operator ==(Object other) => other is LogoTexto && other.texto == texto;
   @override
   int get hashCode => texto.hashCode;
 }
@@ -102,6 +102,6 @@ FuenteEtiqueta resolverFuente({
     marca: perfume.marca,
     marcaArriba:
         marcaAjuste?.marcaArriba ?? marcaArribaPorDefecto[slug] ?? false,
-    lineas: tieneLineas ? ajuste!.lineas : null,
+    lineas: tieneLineas ? ajuste.lineas : null,
   );
 }

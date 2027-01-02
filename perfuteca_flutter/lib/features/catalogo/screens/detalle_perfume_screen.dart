@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart';
+import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/screens/etiquetas_screen.dart';
 import 'package:perfuteca/features/notas/providers/notas_provider.dart';
 import 'package:perfuteca/models/app_config_model.dart';
@@ -113,7 +114,7 @@ class _DetalleBody extends ConsumerWidget {
                     OutlinedButton.icon(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => EtiquetasScreen(perfumes: [perfume]),
+                          builder: (_) => EtiquetasScreen(pedidos: [PedidoEtiquetas(perfumes: [perfume])]),
                         ),
                       ),
                       icon: const Icon(Icons.label_outline_rounded, size: 16),

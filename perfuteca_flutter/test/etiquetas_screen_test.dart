@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresora_etiquetas.dart';
+import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/providers/etiquetas_provider.dart';
 import 'package:perfuteca/features/etiquetas/screens/etiquetas_screen.dart';
 import 'package:perfuteca/models/perfume.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Imp implements ImpresoraEtiquetas {
   _Imp({this.fallarEn});
@@ -58,12 +60,19 @@ Future<ui.Image> _blanca() => _llena(0xFFFFFFFF);
 
 const yara = Perfume(idPerfume: '12', marca: 'Lattafa', nombre: 'Yara');
 const habik = Perfume(idPerfume: '13', marca: 'Lattafa', nombre: 'Habik');
+const _ana = PedidoEtiquetas(idCompra: 'A', cliente: 'Ana', perfumes: [yara, habik]);
+const _luis = PedidoEtiquetas(idCompra: 'B', cliente: 'Luis', perfumes: [yara]);
+
 
 Future<void> _montar(WidgetTester t, _Imp imp,
-    {String? fallaRenderDe, bool conRuta = false}) async {
+    {String? fallaRenderDe,
+    bool conRuta = false,
+    List<PedidoEtiquetas> pedidos = const [PedidoEtiquetas(perfumes: [yara, habik, yara])],
+    List<String> impresos = const []}) async {
+  SharedPreferences.setMockInitialValues({'etiquetas_impresas': impresos});
   final img = await t.runAsync(_blanca);
   final negra = await t.runAsync(() => _llena(0xFF000000));
-  const pantalla = EtiquetasScreen(perfumes: [yara, habik, yara]);
+  final pantalla = EtiquetasScreen(pedidos: pedidos);
   await t.pumpWidget(ProviderScope(
     overrides: [
       etiquetaImagenProvider.overrideWith((ref, p) async {
@@ -267,5 +276,70 @@ void main() {
     expect(lapiz.onPressed, isNull);
     imp.espera!.complete();
     await _tocarYEsperar(t, find.byType(EtiquetasScreen));
+  });
+
+  testWidgets('varios pedidos: encabezado por cliente y numeración por pedido', (t) async {
+    t.view.physicalSize = const Size(2400, 4800);
+    addTearDown(t.view.reset);
+    await _montar(t, _Imp(), pedidos: [_ana, _luis]);
+    expect(find.text('Ana'), findsOneWidget);
+    expect(find.text('Luis'), findsOneWidget);
+    expect(_numero(t, 0).properties.label, 'Etiqueta 1, pendiente');
+    expect(_numero(t, 1).properties.label, 'Etiqueta 2, pendiente');
+    expect(_numero(t, 2).properties.label, 'Etiqueta 1, pendiente'); // Luis empieza en 1
+  });
+
+  testWidgets('pausa entre pedidos y "Imprimir siguiente pedido"', (t) async {
+    t.view.physicalSize = const Size(2400, 4800);
+    addTearDown(t.view.reset);
+    final imp = _Imp();
+    await _montar(t, imp, pedidos: [_ana, _luis]);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(imp.impresas, [0, 1]);
+    expect(find.text('Listo el pedido de Ana (2). Siguiente: Luis (1)'), findsOneWidget);
+    expect(_numero(t, 2).properties.label, 'Etiqueta 1, pendiente');
+
+    await _tocarYEsperar(t, find.text('Imprimir siguiente pedido'));
+    expect(imp.impresas, [0, 1, 0]);
+    expect(find.text('Listo: 2 pedidos'), findsOneWidget);
+    expect(_numero(t, 0).properties.label, 'Etiqueta 1, impresa');
+    expect(_numero(t, 2).properties.label, 'Etiqueta 1, impresa');
+  });
+
+  testWidgets('"Terminar aquí" no imprime el siguiente y marca solo el primero', (t) async {
+    final imp = _Imp();
+    await _montar(t, imp, pedidos: [_ana, _luis]);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    await _tocarYEsperar(t, find.text('Terminar aquí'));
+    expect(imp.impresas, [0, 1]);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('etiquetas_impresas'), ['A']);
+  });
+
+  testWidgets('un pedido ya impreso sale desmarcado y se puede volver a marcar', (t) async {
+    t.view.physicalSize = const Size(2400, 4800);
+    addTearDown(t.view.reset);
+    await _montar(t, _Imp(), pedidos: [_ana, _luis], impresos: ['B']);
+    expect(find.text('Imprimir (2)'), findsOneWidget);
+    expect(find.text('✓ ya impresas'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('pedido_1')));
+    await t.pump();
+    expect(find.text('Imprimir (3)'), findsOneWidget);
+  });
+
+  testWidgets('la casilla del pedido quita todas sus etiquetas', (t) async {
+    await _montar(t, _Imp(), pedidos: [_ana, _luis]);
+    await t.tap(find.byKey(const ValueKey('pedido_0')));
+    await t.pump();
+    expect(find.text('Imprimir (1)'), findsOneWidget);
+  });
+
+  testWidgets('un solo pedido: al terminar lo marca impreso, sin pausa', (t) async {
+    final imp = _Imp();
+    await _montar(t, imp, pedidos: [_ana]);
+    await _tocarYEsperar(t, find.text('Imprimir (2)'));
+    expect(find.text('Listo: 2 impresas'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('etiquetas_impresas'), ['A']);
   });
 }

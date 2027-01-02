@@ -6,6 +6,8 @@ import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
 import 'package:perfuteca/features/etiquetas/etiquetas_orden.dart';
+import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
+import 'package:perfuteca/features/etiquetas/providers/etiquetas_impresas_provider.dart';
 import 'package:perfuteca/features/etiquetas/screens/etiquetas_screen.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart'
     show nowPeru;
@@ -49,6 +51,20 @@ class _PendientesScreenState extends ConsumerState<PendientesScreen> {
   // la pantalla vive, así una tarjeta no vuelve a animarse solo porque su
   // índice cambió al resolverse otras órdenes por encima de ella.
   final Set<String> _yaAnimadas = {};
+
+  @override
+  void initState() {
+    super.initState();
+    // Los pedidos que ya no están pendientes no necesitan su marca de
+    // "etiquetas impresas" (lista del API, no la filtrada por "Deshacer").
+    ref.listenManual(pendientesProvider, (_, s) {
+      final ventas = s.valueOrNull;
+      if (ventas == null) return;
+      ref
+          .read(etiquetasImpresasProvider.notifier)
+          .podar({for (final v in ventas) v.idCompra});
+    }, fireImmediately: true);
+  }
 
   // Las que esperan su snackbar de "Deshacer" (o el API) siguen ocultas: si
   // no, un pull-to-refresh durante esos 6 s las revive como pendientes.
@@ -163,6 +179,7 @@ class _ListaOrdenes extends StatelessWidget {
       children: [
         selector,
         _ResumenBanner(cantidad: ordenes.length, total: totalPendiente),
+        _BotonEtiquetasGrupo(ordenes: ordenes, perfumesMap: perfumesMap),
         if (mostrarEscaner && ordenes.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -244,6 +261,39 @@ class _BotonShalomPro extends StatelessWidget {
         faltan == 0 ? 'Traer de Shalom Pro' : 'Shalom Pro · faltan $faltan',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
+
+/// "Etiquetas de N pedidos": todos los pedidos del grupo en un lote, con
+/// pausa entre pedidos. Solo con 2 o más (para uno está el botón de la tarjeta).
+class _BotonEtiquetasGrupo extends ConsumerWidget {
+  const _BotonEtiquetasGrupo({required this.ordenes, required this.perfumesMap});
+  final List<OrdenAgrupada> ordenes;
+  final Map<String, Perfume> perfumesMap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pedidos = pedidosConEtiquetas(ordenes, perfumesMap);
+    if (pedidos.length < 2) return const SizedBox.shrink();
+    final impresos =
+        ref.watch(etiquetasImpresasProvider).valueOrNull ?? const <String>{};
+    final faltan =
+        pedidos.where((p) => !impresos.contains(p.idCompra)).length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => EtiquetasScreen(pedidos: pedidos))),
+          icon: const Icon(Icons.label_outline_rounded, size: 18),
+          label: Text(faltan == pedidos.length
+              ? 'Etiquetas de ${pedidos.length} pedidos'
+              : 'Etiquetas · faltan $faltan de ${pedidos.length}'),
+        ),
       ),
     );
   }

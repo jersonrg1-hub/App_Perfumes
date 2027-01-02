@@ -413,20 +413,46 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                       ),
                     );
                   }
+                  final impresa = ref
+                          .watch(etiquetasImpresasProvider)
+                          .valueOrNull
+                          ?.contains(orden.idCompra) ??
+                      false;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                    child: SizedBox(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (impresa)
+                          Padding(
+                            padding:
+                                const EdgeInsets.only(bottom: AppSpacing.xs),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.check_circle_rounded,
+                                    size: AppSpacing.lg,
+                                    color: AppColors.success),
+                                const SizedBox(width: AppSpacing.xs),
+                                Text('Etiquetas impresas',
+                                    style: AppTextStyles.bodySmall
+                                        .copyWith(color: AppColors.success)),
+                              ],
+                            ),
+                          ),
+                        SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => EtiquetasScreen(
-                                perfumes: e.perfumes,
-                                sinCatalogo: e.sinCatalogo),
+                            builder: (_) => EtiquetasScreen(pedidos: [
+                              PedidoEtiquetas.deOrden(orden, widget.perfumesMap)
+                            ]),
                           ),
                         ),
                         icon: const Icon(Icons.label_outline_rounded, size: 16),
-                        label: Text('Etiquetas (${e.perfumes.length})'),
+                        label: Text(impresa
+                            ? 'Reimprimir etiquetas (${e.perfumes.length})'
+                            : 'Etiquetas (${e.perfumes.length})'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.primaryDark,
                           side: const BorderSide(color: AppColors.primaryLight),
@@ -434,6 +460,8 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                               vertical: AppSpacing.md),
                         ),
                       ),
+                    ),
+                      ],
                     ),
                   );
                 }),

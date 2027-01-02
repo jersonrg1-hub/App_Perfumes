@@ -433,4 +433,41 @@ void main() {
       l.c.dispose();
     });
   });
+  test('falla al preparar al reintentar: no vuelve atrás y sigue ofreciendo reintentar', () {
+    fakeAsync((async) {
+      SharedPreferences.setMockInitialValues({'etiquetas_continuo': false});
+      const lote = [_luis, _ana]; // falla la 2 del segundo pedido
+      final imp = _Imp(fallarEn: 1);
+      var fallarHabik = false;
+      final c = ProviderContainer(overrides: [
+        prepararBitsProvider.overrideWithValue(
+            (p) async => fallarHabik && p == _habik ? throw StateError('sin fuente') : const [0]),
+        impresoraEtiquetasProvider.overrideWithValue(imp),
+        impresionControllerProvider.overrideWith((ref) => ImpresionController(imp)),
+        avisoEtiquetasProvider.overrideWithValue(_Avisos()),
+        pantallaEncendidaProvider.overrideWithValue(_Pantalla()),
+      ]);
+      c.read(continuoEtiquetasProvider.future);
+      async.flushMicrotasks();
+      c.listen(loteEtiquetasProvider(lote), (_, __) {});
+      final ctrl = c.read(loteEtiquetasProvider(lote).notifier);
+      ctrl.imprimirTodo();
+      async.flushMicrotasks();
+      ctrl.siguientePedido();
+      async.flushMicrotasks();
+      expect(c.read(impresionControllerProvider).fallaEn, 1);
+
+      fallarHabik = true;
+      ctrl.reintentar();
+      async.flushMicrotasks();
+      final e = c.read(loteEtiquetasProvider(lote));
+      expect(e.tramo, 1);
+      expect(e.pausa, PausaLote.ninguna);
+      expect(e.errorPreparar, contains('Habik'));
+      final i = c.read(impresionControllerProvider);
+      expect(i.fase, FaseImpresion.error);
+      expect(i.fallaEn, 1);
+      c.dispose();
+    });
+  });
 }

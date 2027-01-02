@@ -295,9 +295,11 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
     } on _FalloPreparar catch (e) {
       if (!mounted) return;
       final msg = 'No se pudo preparar la etiqueta de ${e.perfume.nombre}: ${e.error}';
-      if (state.tramo > 0) {
-        // A mitad del lote (p. ej. tras la cuenta): vuelve a la pausa del
-        // pedido anterior; "Imprimir siguiente pedido" reintenta este.
+      if (state.tramo > 0 && _estadoImpresion.fase == FaseImpresion.inactiva) {
+        // El pedido no llegó a imprimirse (p. ej. tras la cuenta): vuelve a la
+        // pausa del anterior; "Imprimir siguiente pedido" reintenta este. Si
+        // venía de Reintentar / Sí salió / Empezar de nuevo, se queda aquí
+        // con el error de impresión y sus botones.
         state = state.copyWith(
             preparando: false,
             errorPreparar: msg,

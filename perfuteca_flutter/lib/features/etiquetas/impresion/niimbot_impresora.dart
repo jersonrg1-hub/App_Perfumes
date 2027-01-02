@@ -16,11 +16,13 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
     totalPages: 1,
     density: 3,
     labelType: LabelType.withGaps,
-    statusPollIntervalMs: 100,
+    // 100 ms amontonaba consultas ('Future already completed').
+    statusPollIntervalMs: 300,
     statusTimeoutMs: 15000,
   );
 
   NiimbotBluetoothClient? _cliente;
+  BluetoothDevice? _dispositivo;
 
   @override
   Future<void> conectar() async {
@@ -52,15 +54,41 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
         '(la impresora acepta una sola conexión).');
   }
 
+  /// Conecta con [d] y confirma el modelo. Si falla, cierra el enlace GATT
+  /// (si queda abierto, la impresora deja de anunciarse).
   Future<bool> _intentar(BluetoothDevice d) async {
+    await desconectar(); // cliente viejo colgado
+    final c = NiimbotBluetoothClient()..setDevice(d);
     try {
-      final c = NiimbotBluetoothClient()..setDevice(d);
       await c.connect();
-      _cliente = c;
-      return true;
     } catch (_) {
+      await _cerrar(c, d);
       return false;
     }
+    // connect() se traga el error de fetchPrinterInfo: sin modelo, el
+    // cabezal sería 384 px y los paquetes saldrían mal.
+    if (c.getModelMetadata() == null) {
+      try {
+        await c.fetchPrinterInfo();
+      } catch (_) {}
+    }
+    if (c.getModelMetadata() == null) {
+      await _cerrar(c, d);
+      throw const ImpresoraException(
+          'No pude leer el modelo de la impresora. Apágala y enciéndela, y reintenta.');
+    }
+    _cliente = c;
+    _dispositivo = d;
+    return true;
+  }
+
+  static Future<void> _cerrar(NiimbotBluetoothClient c, BluetoothDevice? d) async {
+    try {
+      await c.dispose();
+    } catch (_) {}
+    try {
+      await d?.disconnect();
+    } catch (_) {}
   }
 
   @override
@@ -74,17 +102,28 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
 
     c.stopHeartbeat();
     c.packetIntervalMs = 0;
+    AbstractPrintTask? tarea;
     try {
-      final tarea = c.createPrintTask(_opciones) ??
+      tarea = c.createPrintTask(_opciones) ??
           c.abstraction.newPrintTask(PrintTaskName.d110mV4, _opciones);
       await tarea.printInit();
       await tarea.printPage(pagina.toEncodedImage(), 1);
       await tarea.waitForFinished();
       await tarea.printEnd();
     } catch (err) {
+      // Cerrar el trabajo a medias; si ni eso responde, desconectar para que
+      // el reintento empiece con una conexión limpia.
+      var cerrado = false;
+      try {
+        if (tarea != null) {
+          await tarea.printEnd();
+          cerrado = true;
+        }
+      } catch (_) {}
+      if (!cerrado) await desconectar();
       throw ImpresoraException(_traducir(err));
     } finally {
-      c.startHeartbeat();
+      if (identical(_cliente, c)) c.startHeartbeat();
     }
   }
 
@@ -97,11 +136,10 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
 
   @override
   Future<void> desconectar() async {
-    final c = _cliente;
+    final c = _cliente, d = _dispositivo;
     _cliente = null;
+    _dispositivo = null;
     if (c == null) return;
-    try {
-      await c.disconnect();
-    } catch (_) {}
+    await _cerrar(c, d);
   }
 }

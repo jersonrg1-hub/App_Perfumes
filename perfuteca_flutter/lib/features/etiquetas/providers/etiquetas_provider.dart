@@ -132,3 +132,17 @@ final impresoraEtiquetasProvider = Provider<ImpresoraEtiquetas>((ref) {
 final impresionControllerProvider =
     StateNotifierProvider.autoDispose<ImpresionController, EstadoImpresion>(
         (ref) => ImpresionController(ref.watch(impresoraEtiquetasProvider)));
+
+/// Bits monocromo de la etiqueta de un perfume, con sus ajustes guardados.
+typedef PrepararBits = Future<List<int>> Function(Perfume perfume);
+
+/// Lo usa el lote; en tests se sobrescribe con uno falso.
+final prepararBitsProvider = Provider<PrepararBits>((ref) => (perfume) async {
+      // listen (no read): el provider autoDispose no se libera a mitad.
+      final sub = ref.listen(etiquetaImagenProvider(perfume).future, (_, __) {});
+      try {
+        return aMonocromo(await sub.read());
+      } finally {
+        sub.close();
+      }
+    });

@@ -399,7 +399,20 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                 ],
                 Builder(builder: (context) {
                   final e = perfumesParaEtiquetas(orden, widget.perfumesMap);
-                  if (e.perfumes.isEmpty) return const SizedBox.shrink();
+                  if (e.perfumes.isEmpty) {
+                    // Catálogo aún cargando (mapa vacío) o pedido sin ítems: nada.
+                    if (e.sinCatalogo == 0 || widget.perfumesMap.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      child: Text(
+                        'Sin etiquetas: ningún perfume de este pedido está en el catálogo.',
+                        style: AppTextStyles.bodySmall
+                            .copyWith(color: AppColors.textMuted),
+                      ),
+                    );
+                  }
                   return Padding(
                     padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                     child: SizedBox(

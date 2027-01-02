@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:niim_blue_flutter/niim_blue_flutter.dart';
 // PrintTaskName no se exporta desde el barrel de la librería.
@@ -21,11 +23,33 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
     statusTimeoutMs: 15000,
   );
 
+  /// Tras salir de la pantalla la conexión queda abierta este rato; luego
+  /// se suelta para que la app de Niimbot pueda conectarse.
+  static const _esperaSoltar = Duration(minutes: 2);
+
   NiimbotBluetoothClient? _cliente;
   BluetoothDevice? _dispositivo;
+  Timer? _temporizador;
+
+  /// Hay una etiqueta saliendo: soltar espera a que termine.
+  bool _imprimiendo = false;
+
+  @override
+  void soltar() {
+    _temporizador?.cancel();
+    _temporizador = Timer(_esperaSoltar, () {
+      if (_imprimiendo) {
+        soltar();
+      } else {
+        unawaited(desconectar());
+      }
+    });
+  }
 
   @override
   Future<void> conectar() async {
+    _temporizador?.cancel();
+    _temporizador = null;
     if (_cliente?.isConnected() ?? false) return;
 
     final permisos = await [Permission.bluetoothScan, Permission.bluetoothConnect].request();
@@ -102,6 +126,7 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
 
     c.stopHeartbeat();
     c.packetIntervalMs = 0;
+    _imprimiendo = true;
     AbstractPrintTask? tarea;
     try {
       tarea = c.createPrintTask(_opciones) ??
@@ -123,6 +148,7 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
       if (!cerrado) await desconectar();
       throw ImpresoraException(_traducir(err));
     } finally {
+      _imprimiendo = false;
       if (identical(_cliente, c)) c.startHeartbeat();
     }
   }
@@ -136,6 +162,8 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
 
   @override
   Future<void> desconectar() async {
+    _temporizador?.cancel();
+    _temporizador = null;
     final c = _cliente, d = _dispositivo;
     _cliente = null;
     _dispositivo = null;

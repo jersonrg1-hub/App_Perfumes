@@ -38,4 +38,15 @@ void main() {
     await _pump(tester, {});
     expect(find.textContaining('Etiquetas ('), findsNothing);
   });
+
+  testWidgets('con catálogo cargado pero ningún perfume del pedido, lo avisa', (tester) async {
+    await _pump(tester, {'50': const Perfume(idPerfume: '50', marca: 'X', nombre: 'Otro')});
+    expect(find.textContaining('Etiquetas ('), findsNothing);
+    expect(find.textContaining('Sin etiquetas'), findsOneWidget);
+  });
+
+  testWidgets('con catálogo aún vacío no avisa nada', (tester) async {
+    await _pump(tester, {});
+    expect(find.textContaining('Sin etiquetas'), findsNothing);
+  });
 }

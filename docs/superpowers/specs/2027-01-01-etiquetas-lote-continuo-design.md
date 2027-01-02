@@ -40,15 +40,14 @@ Imprimiendo etiquetas de varios pedidos desde Pendientes:
   - `podar(vigentes)` conserva las claves cuyo `idCompraDeClave` esté en `vigentes`.
   - Compatibilidad: un valor viejo `'A'` (sin `#`) significa "todos los frascos de A".
 - Funciones puras en `lote_etiquetas.dart`:
-  - `frascoImpreso(Set<String> impresos, String? idCompra, String clave)`: `impresos.contains(clave) ||
-    impresos.contains(idCompra)`.
-  - `pedidoImpreso(Set<String> impresos, PedidoEtiquetas p)`: tiene claves y todas impresas.
-  - `faltanFrascos(impresos, p)`: cuántos frascos del pedido faltan.
+  - `frascoImpreso(Set<String> impresos, PedidoEtiquetas pedido, int fila)`: están impresos el `idCompra` del
+    pedido (valor viejo) o la clave de esa fila.
+  - `pedidoImpreso(Set<String> impresos, PedidoEtiquetas pedido)`: tiene frascos y todos impresos.
 - `incluidasIniciales(pedidos, impresos)`: con un solo pedido, todas marcadas (igual que hoy); con varios,
   marcadas solo las filas cuyo frasco no está impreso.
-- Cuándo se marca: **cada etiqueta que sale bien**. Al terminar cada llamada de impresión (terminada o error)
-  se marcan las claves de los índices `[desde, hechas)` del tramo; "La N sí salió" marca además la N antes de
-  seguir. Las copias (solo con una etiqueta) no cambian la clave.
+- Cuándo se marca: **cada etiqueta que sale bien**, a medida que se imprime (el controlador sigue el avance y
+  marca las claves desde `desde` hasta `hechas`), así salir de la pantalla a mitad no pierde las que ya
+  salieron. "La N sí salió" marca además la N antes de seguir. Las copias (solo con una etiqueta) no cambian la clave.
 - UI: encabezado de pedido "✓ ya impresas" solo si `pedidoImpreso` (con frascos pendientes no lleva texto: la casilla
   ya muestra qué falta). `_BotonEtiquetasGrupo` cuenta `faltan` con `pedidoImpreso`. `orden_card.dart`
   usa `pedidoImpreso` para el chip "Etiquetas impresas" / "Reimprimir".
@@ -63,6 +62,9 @@ Imprimiendo etiquetas de varios pedidos desde Pendientes:
     + "Terminar aquí".
   - "Pausar" (o continuo apagado) → pausa de hoy: "Imprimir siguiente pedido" / "Terminar aquí".
 - Menú ⋮: `CheckedPopupMenuItem` "Seguir solo entre pedidos".
+- Apagar "Seguir solo entre pedidos" durante la cuenta la detiene (igual que "Pausar").
+- Si falla la preparación del pedido siguiente antes de imprimirlo, se vuelve a la pausa del pedido anterior
+  (con aviso de fallo y el snackbar); "Imprimir siguiente pedido" lo reintenta.
 - El aviso `pedidoListo` suena al terminar el tramo (antes de la cuenta), como hoy.
 - El timer se cancela en pausar, terminar aquí, cambiar el lote y `dispose`.
 

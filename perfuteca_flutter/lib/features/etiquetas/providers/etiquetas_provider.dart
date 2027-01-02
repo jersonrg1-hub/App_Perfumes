@@ -46,13 +46,50 @@ final catalogoAssetsEtiquetasProvider = FutureProvider<CatalogoAssetsEtiquetas>(
   );
 });
 
-Future<ui.Image> _decodificar(Uint8List bytes) async =>
-    (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
+/// Lado máximo al decodificar una imagen de la galería: 2× la etiqueta
+/// (472 px) basta; una foto de 4000 px no se decodifica entera en cada render.
+const int kLadoMaxImagenPropia = 944;
 
+Future<ui.Image> _decodificar(Uint8List bytes, {int? ladoMax}) async {
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  final desc = await ui.ImageDescriptor.encoded(buffer);
+  int? ancho;
+  if (ladoMax != null && (desc.width > ladoMax || desc.height > ladoMax)) {
+    final esc = ladoMax / (desc.width > desc.height ? desc.width : desc.height);
+    ancho = (desc.width * esc).round().clamp(1, ladoMax);
+  }
+  // Solo targetWidth: el alto sigue la proporción.
+  final codec = await desc.instantiateCodec(targetWidth: ancho);
+  try {
+    return (await codec.getNextFrame()).image;
+  } finally {
+    codec.dispose();
+    desc.dispose();
+    buffer.dispose();
+  }
+}
+
+/// Imagen nueva en cada llamada: quien la pide la libera (ver renderEtiqueta).
 Future<ui.Image> cargarImagenEtiqueta(String assetORuta) async =>
-    _decodificar(assetORuta.startsWith('assets/')
-        ? (await rootBundle.load(assetORuta)).buffer.asUint8List()
-        : await File(assetORuta).readAsBytes());
+    assetORuta.startsWith('assets/')
+        ? _decodificar((await rootBundle.load(assetORuta)).buffer.asUint8List())
+        : _decodificar(await File(assetORuta).readAsBytes(),
+            ladoMax: kLadoMaxImagenPropia);
+
+/// Lee el future de un provider autoDispose sin que se libere a mitad:
+/// `ref.read` solo no lo retiene si ningún widget lo está mirando.
+Future<R> usarProvider<T, R>(
+  WidgetRef ref,
+  ProviderListenable<Future<T>> provider,
+  Future<R> Function(T valor) usar,
+) async {
+  final sub = ref.listenManual(provider, (_, __) {});
+  try {
+    return await usar(await sub.read());
+  } finally {
+    sub.close();
+  }
+}
 
 final recursosEtiquetaProvider = FutureProvider<RecursosEtiqueta>((ref) async =>
     RecursosEtiqueta(
@@ -61,7 +98,7 @@ final recursosEtiquetaProvider = FutureProvider<RecursosEtiqueta>((ref) async =>
     ));
 
 final fuenteEtiquetaProvider =
-    FutureProvider.family<FuenteEtiqueta, Perfume>((ref, perfume) async {
+    FutureProvider.autoDispose.family<FuenteEtiqueta, Perfume>((ref, perfume) async {
   ref.watch(ajustesEtiquetasVersionProvider);
   final assets = await ref.watch(catalogoAssetsEtiquetasProvider.future);
   final store = ref.read(ajustesEtiquetasStoreProvider);
@@ -75,8 +112,11 @@ final fuenteEtiquetaProvider =
   );
 });
 
+/// autoDispose: se suelta al salir de la pantalla que la mira. No se llama
+/// `dispose()` a mano: un `AsyncValue` con el valor anterior podría seguir
+/// pintándola; el recolector la libera.
 final etiquetaImagenProvider =
-    FutureProvider.family<ui.Image, Perfume>((ref, perfume) async {
+    FutureProvider.autoDispose.family<ui.Image, Perfume>((ref, perfume) async {
   final fuente = await ref.watch(fuenteEtiquetaProvider(perfume).future);
   final recursos = await ref.watch(recursosEtiquetaProvider.future);
   return renderEtiqueta(fuente, recursos);

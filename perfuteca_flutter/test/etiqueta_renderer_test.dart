@@ -69,4 +69,27 @@ void main() {
       expect(bits.every((b) => b == 1), isTrue);
     });
   });
+
+  testWidgets('libera las imágenes que carga, pero no la franja compartida', (t) async {
+    await t.runAsync(() async {
+      final cargadas = <ui.Image>[];
+      final franja = await imagenLisa(86, 142, const ui.Color(0xFF000000));
+      final recursos = RecursosEtiqueta(
+        franjaPerfuteca: franja,
+        cargarImagen: (_) async {
+          final img = await imagenLisa(100, 100, const ui.Color(0xFF000000));
+          cargadas.add(img);
+          return img;
+        },
+      );
+      await renderEtiqueta(const FuenteAsset('a.png'), recursos);
+      await renderEtiqueta(
+          const FuenteGenerada(
+              logo: LogoAsset('x'), nombre: 'Yara', marca: 'Lattafa', marcaArriba: false),
+          recursos);
+      expect(cargadas.length, 2);
+      expect(cargadas.every((i) => i.debugDisposed), isTrue);
+      expect(franja.debugDisposed, isFalse);
+    });
+  });
 }

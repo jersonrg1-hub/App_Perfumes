@@ -42,7 +42,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
       for (var i = 0; i < lista.length; i++)
         EtiquetaBits(
           indice: i,
-          bits: await aMonocromo(await ref.read(etiquetaImagenProvider(lista[i]).future)),
+          bits: await usarProvider(ref, etiquetaImagenProvider(lista[i]).future, aMonocromo),
           ancho: kAnchoEtiqueta,
           alto: kAltoEtiqueta,
         ),
@@ -67,7 +67,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
     try {
       final lista = _aImprimir;
       for (var i = 0; i < lista.length; i++) {
-        final png = await aPng(await ref.read(etiquetaImagenProvider(lista[i]).future));
+        final png = await usarProvider(ref, etiquetaImagenProvider(lista[i]).future, aPng);
         await Gal.putImageBytes(png,
             album: 'Etiquetas Perfuteca', name: 'etiqueta_${lista[i].nombre}_$i');
       }

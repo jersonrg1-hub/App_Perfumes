@@ -12,7 +12,9 @@ const String kFuenteEtiqueta = 'MontserratEtiqueta';
 const int kUmbralNegro = 140; // probado en la D11_H con niim.blue
 
 /// Imágenes que el renderer necesita. [cargarImagen] recibe un asset o una
-/// ruta de archivo (según la fuente) y devuelve la imagen decodificada.
+/// ruta de archivo (según la fuente) y devuelve una imagen NUEVA en cada
+/// llamada: renderEtiqueta la libera al terminar. [franjaPerfuteca] es
+/// compartida y nunca se libera aquí.
 class RecursosEtiqueta {
   const RecursosEtiqueta({required this.franjaPerfuteca, required this.cargarImagen});
   final ui.Image franjaPerfuteca;
@@ -45,15 +47,33 @@ Future<ui.Image> renderEtiqueta(FuenteEtiqueta fuente, RecursosEtiqueta r) async
   const todo = ui.Rect.fromLTWH(0, 0, kAnchoEtiqueta * 1.0, kAltoEtiqueta * 1.0);
   c.drawRect(todo, ui.Paint()..color = const ui.Color(0xFFFFFFFF));
 
-  switch (fuente) {
-    case FuenteArchivo(:final path):
-      _dibujarLlenando(c, await r.cargarImagen(path), todo);
-    case FuenteAsset(:final asset):
-      _dibujarLlenando(c, await r.cargarImagen(asset), todo);
-    case FuenteGenerada():
-      await _dibujarGenerada(c, fuente, r);
+  final cargadas = <ui.Image>[];
+  Future<ui.Image> cargar(String assetORuta) async {
+    final img = await r.cargarImagen(assetORuta);
+    cargadas.add(img);
+    return img;
   }
-  return rec.endRecording().toImage(kAnchoEtiqueta, kAltoEtiqueta);
+
+  try {
+    switch (fuente) {
+      case FuenteArchivo(:final path):
+        _dibujarLlenando(c, await cargar(path), todo);
+      case FuenteAsset(:final asset):
+        _dibujarLlenando(c, await cargar(asset), todo);
+      case FuenteGenerada():
+        await _dibujarGenerada(c, fuente, r, cargar);
+    }
+    final picture = rec.endRecording();
+    try {
+      return await picture.toImage(kAnchoEtiqueta, kAltoEtiqueta);
+    } finally {
+      picture.dispose();
+    }
+  } finally {
+    for (final img in cargadas) {
+      img.dispose();
+    }
+  }
 }
 
 void _dibujarLlenando(ui.Canvas c, ui.Image img, ui.Rect destino) => c.drawImageRect(
@@ -83,14 +103,15 @@ TextPainter _texto(String t, double tamano) => TextPainter(
       textDirection: TextDirection.ltr,
     )..layout();
 
-Future<void> _dibujarGenerada(ui.Canvas c, FuenteGenerada f, RecursosEtiqueta r) async {
+Future<void> _dibujarGenerada(ui.Canvas c, FuenteGenerada f, RecursosEtiqueta r,
+    Future<ui.Image> Function(String) cargar) async {
   // Logo (x 4–137, margen vertical 6)
   const cajaLogo = ui.Rect.fromLTRB(4, 6, 137, kAltoEtiqueta - 6.0);
   switch (f.logo) {
     case LogoAsset(:final asset):
-      _dibujarEncajando(c, await r.cargarImagen(asset), cajaLogo);
+      _dibujarEncajando(c, await cargar(asset), cajaLogo);
     case LogoArchivo(:final path):
-      _dibujarEncajando(c, await r.cargarImagen(path), cajaLogo);
+      _dibujarEncajando(c, await cargar(path), cajaLogo);
     case LogoTexto(:final texto):
       final ancho = medirTextoEtiqueta(texto);
       final tam = (cajaLogo.width / (ancho == 0 ? 1 : ancho)).clamp(6.0, 22.0);

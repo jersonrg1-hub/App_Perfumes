@@ -38,8 +38,11 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
     _cargar();
   }
 
+  Future<FuenteEtiqueta> _fuente() => usarProvider(
+      ref, fuenteEtiquetaProvider(widget.perfume).future, (FuenteEtiqueta f) async => f);
+
   Future<void> _cargar() async {
-    final fuente = await ref.read(fuenteEtiquetaProvider(widget.perfume).future);
+    final fuente = await _fuente();
     final List<LineaEtiqueta> lineas = fuente is FuenteGenerada
         ? fuente.lineas ?? lineasAutomaticasDe(fuente)
         : [LineaEtiqueta(widget.perfume.nombre.toUpperCase())];
@@ -59,7 +62,7 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
       ];
 
   Future<FuenteGenerada> _generada() async {
-    final base = await ref.read(fuenteEtiquetaProvider(widget.perfume).future);
+    final base = _original ?? await _fuente();
     final assets = await ref.read(catalogoAssetsEtiquetasProvider.future);
     final gen = base is FuenteGenerada
         ? base

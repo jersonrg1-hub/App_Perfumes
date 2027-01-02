@@ -415,7 +415,7 @@ void main() {
     await _montar(t, _Imp());
     await t.tap(find.byType(PopupMenuButton<String>));
     await t.pumpAndSettle();
-    await t.tap(find.text('Avisos con sonido'));
+    await t.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Avisos con sonido'));
     await t.pumpAndSettle();
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('etiquetas_avisos'), isFalse);
@@ -448,7 +448,9 @@ void main() {
     expect(find.text('Listo el pedido de Ana (2). Siguiente: Luis (1) en 5 s'), findsOneWidget);
     expect(find.text('Pausar'), findsOneWidget);
 
-    await t.pump(const Duration(seconds: 5));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Listo el pedido de Ana (2). Siguiente: Luis (1) en 4 s'), findsOneWidget);
+    await t.pump(const Duration(seconds: 4));
     await _esperar(t);
     expect(imp.impresas, [0, 1, 0]);
     expect(find.text('Listo: 2 pedidos'), findsOneWidget);
@@ -462,7 +464,8 @@ void main() {
     await t.pump();
     await t.pump(const Duration(seconds: 10));
     expect(imp.impresas, [0, 1]);
-    expect(find.text('Imprimir siguiente pedido'), findsOneWidget);
+    await _tocarYEsperar(t, find.text('Imprimir siguiente pedido'));
+    expect(imp.impresas, [0, 1, 0]);
   });
 
   testWidgets('si no se puede preparar el siguiente pedido, vuelve a la pausa', (t) async {
@@ -485,7 +488,7 @@ void main() {
     await _montar(t, _Imp(), continuo: true);
     await t.tap(find.byType(PopupMenuButton<String>));
     await t.pumpAndSettle();
-    await t.tap(find.text('Seguir solo entre pedidos'));
+    await t.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Seguir solo entre pedidos'));
     await t.pumpAndSettle();
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('etiquetas_continuo'), isFalse);

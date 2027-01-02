@@ -146,7 +146,13 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
   Future<void> _guardarYSalir(Future<void> Function() accion) async {
     // Antes del await: después la pantalla puede estar cerrada.
     final version = ref.read(ajustesEtiquetasVersionProvider.notifier);
-    await accion();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await accion();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('No se pudo guardar: $e')));
+      return;
+    }
     version.state++;
     if (!mounted) return;
     Navigator.of(context).pop();

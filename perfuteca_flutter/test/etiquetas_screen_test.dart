@@ -89,4 +89,14 @@ void main() {
     expect(imp.impresas, [0, 1, 2]);
     expect(find.text('Listo: 3 impresas'), findsOneWidget);
   });
+
+  testWidgets('doble toque en Imprimir imprime el lote una sola vez', (t) async {
+    final imp = _Imp();
+    await _montar(t, imp);
+    await t.tap(find.text('Imprimir (3)'));
+    await t.pump();
+    expect(find.text('Preparando etiquetas…'), findsOneWidget);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(imp.impresas, [0, 1, 2]);
+  });
 }

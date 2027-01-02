@@ -40,12 +40,20 @@ class ImpresionController extends StateNotifier<EstadoImpresion> {
   final ImpresoraEtiquetas _impresora;
   List<EtiquetaBits> _lote = const [];
 
+  /// Conectando o imprimiendo: un segundo toque no arranca otro lote.
+  bool get ocupado =>
+      state.fase == FaseImpresion.conectando || state.fase == FaseImpresion.imprimiendo;
+
   Future<void> imprimir(List<EtiquetaBits> lote) async {
+    if (ocupado) return;
     _lote = lote;
     await _desde(0);
   }
 
-  Future<void> reintentar() async => _desde(state.fallaEn ?? 0);
+  Future<void> reintentar() async {
+    if (ocupado) return;
+    await _desde(state.fallaEn ?? 0);
+  }
 
   Future<void> _desde(int inicio) async {
     state = EstadoImpresion(

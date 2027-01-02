@@ -25,6 +25,9 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
   late final Set<int> _incluidas = {for (var i = 0; i < widget.perfumes.length; i++) i};
   int _copias = 1;
 
+  /// Pasando las etiquetas a bits (antes de que el controller conecte).
+  bool _preparando = false;
+
   bool get _unaSola => widget.perfumes.length == 1;
 
   List<Perfume> get _aImprimir => [
@@ -47,7 +50,14 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
   }
 
   Future<void> _imprimir() async {
-    final bits = await _bits();
+    if (_preparando) return;
+    setState(() => _preparando = true);
+    final List<EtiquetaBits> bits;
+    try {
+      bits = await _bits();
+    } finally {
+      if (mounted) setState(() => _preparando = false);
+    }
     if (!mounted) return;
     await ref.read(impresionControllerProvider.notifier).imprimir(bits);
   }
@@ -71,7 +81,8 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
   @override
   Widget build(BuildContext context) {
     final estado = ref.watch(impresionControllerProvider);
-    final ocupado = estado.fase == FaseImpresion.conectando ||
+    final ocupado = _preparando ||
+        estado.fase == FaseImpresion.conectando ||
         estado.fase == FaseImpresion.imprimiendo;
     final n = _aImprimir.length;
 
@@ -116,7 +127,15 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _EstadoImpresion(estado: estado),
+              if (_preparando)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  child: Text('Preparando etiquetas…',
+                      style: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
+                      textAlign: TextAlign.center),
+                )
+              else
+                _EstadoImpresion(estado: estado),
               if (_unaSola)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,

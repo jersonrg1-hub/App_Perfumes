@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresora_etiquetas.dart';
@@ -56,6 +58,31 @@ void main() {
     expect(c.state.fase, FaseImpresion.error);
     expect(c.state.fallaEn, 0);
   });
+
+  test('un segundo imprimir/reintentar mientras imprime no arranca otro lote', () async {
+    final imp = _ConectaLento();
+    final c = ImpresionController(imp);
+    final primero = c.imprimir(lote(2));
+    expect(c.state.fase, FaseImpresion.conectando);
+
+    await c.imprimir(lote(2)); // doble toque
+    await c.reintentar();
+    imp.listo.complete();
+    await primero;
+
+    expect(imp.conexiones, 1);
+    expect(imp.impresas, [0, 1]);
+    expect(c.state.fase, FaseImpresion.terminada);
+  });
+}
+
+class _ConectaLento extends ImpresoraFalsa {
+  final listo = Completer<void>();
+  @override
+  Future<void> conectar() async {
+    conexiones++;
+    await listo.future;
+  }
 }
 
 class _NoConecta extends ImpresoraFalsa {

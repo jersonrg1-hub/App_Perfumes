@@ -5,7 +5,6 @@ import 'package:perfuteca/core/utils/direccion_mapa.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
-import 'package:perfuteca/features/etiquetas/etiquetas_orden.dart';
 import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/providers/etiquetas_impresas_provider.dart';
 import 'package:perfuteca/features/etiquetas/screens/etiquetas_screen.dart';
@@ -279,8 +278,7 @@ class _BotonEtiquetasGrupo extends ConsumerWidget {
     if (pedidos.length < 2) return const SizedBox.shrink();
     final impresos =
         ref.watch(etiquetasImpresasProvider).valueOrNull ?? const <String>{};
-    final faltan =
-        pedidos.where((p) => !impresos.contains(p.idCompra)).length;
+    final faltan = pedidos.where((p) => !pedidoImpreso(impresos, p)).length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
           AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),

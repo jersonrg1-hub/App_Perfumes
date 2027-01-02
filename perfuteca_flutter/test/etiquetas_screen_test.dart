@@ -8,6 +8,7 @@ import 'package:perfuteca/features/etiquetas/aviso_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresora_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
+import 'package:perfuteca/features/etiquetas/pantalla_encendida.dart';
 import 'package:perfuteca/features/etiquetas/providers/etiquetas_provider.dart';
 import 'package:perfuteca/features/etiquetas/screens/etiquetas_screen.dart';
 import 'package:perfuteca/models/perfume.dart';
@@ -53,6 +54,11 @@ class _Avisos implements AvisoEtiquetas {
   Future<void> avisar(TipoAviso tipo) async => tipos.add(tipo);
 }
 
+class _Pantalla implements PantallaEncendida {
+  @override
+  Future<void> mantener(bool encendida) async {}
+}
+
 /// Simula editar la etiqueta: 0 = blanca, 1 = negra.
 final _version = StateProvider<int>((ref) => 0);
 
@@ -67,8 +73,9 @@ Future<ui.Image> _blanca() => _llena(0xFFFFFFFF);
 
 const yara = Perfume(idPerfume: '12', marca: 'Lattafa', nombre: 'Yara');
 const habik = Perfume(idPerfume: '13', marca: 'Lattafa', nombre: 'Habik');
-const _ana = PedidoEtiquetas(idCompra: 'A', cliente: 'Ana', perfumes: [yara, habik]);
-const _luis = PedidoEtiquetas(idCompra: 'B', cliente: 'Luis', perfumes: [yara]);
+const _ana = PedidoEtiquetas(
+    idCompra: 'A', cliente: 'Ana', perfumes: [yara, habik], claves: ['A#2', 'A#3']);
+const _luis = PedidoEtiquetas(idCompra: 'B', cliente: 'Luis', perfumes: [yara], claves: ['B#4']);
 
 
 Future<void> _montar(WidgetTester t, _Imp imp,
@@ -77,9 +84,13 @@ Future<void> _montar(WidgetTester t, _Imp imp,
     List<PedidoEtiquetas> pedidos = const [PedidoEtiquetas(perfumes: [yara, habik, yara])],
     List<String> impresos = const [],
     _Avisos? avisos,
-    bool avisosActivos = true}) async {
-  SharedPreferences.setMockInitialValues(
-      {'etiquetas_impresas': impresos, 'etiquetas_avisos': avisosActivos});
+    bool avisosActivos = true,
+    bool continuo = false}) async {
+  SharedPreferences.setMockInitialValues({
+    'etiquetas_impresas': impresos,
+    'etiquetas_avisos': avisosActivos,
+    'etiquetas_continuo': continuo,
+  });
   final img = await t.runAsync(_blanca);
   final negra = await t.runAsync(() => _llena(0xFF000000));
   final pantalla = EtiquetasScreen(pedidos: pedidos);
@@ -92,6 +103,7 @@ Future<void> _montar(WidgetTester t, _Imp imp,
       impresoraEtiquetasProvider.overrideWithValue(imp),
       avisoEtiquetasProvider.overrideWithValue(avisos ?? _Avisos()),
       impresionControllerProvider.overrideWith((ref) => ImpresionController(imp)),
+      pantallaEncendidaProvider.overrideWithValue(_Pantalla()),
     ],
     child: MaterialApp(
       home: conRuta
@@ -123,6 +135,14 @@ Semantics _numero(WidgetTester t, int fila) => t.widget<Semantics>(find.descenda
 /// Toca [finder] y deja correr el trabajo async real (monocromo, impresora).
 Future<void> _tocarYEsperar(WidgetTester t, Finder finder) async {
   await t.tap(finder);
+  for (var i = 0; i < 10; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pump();
+  }
+}
+
+/// Deja correr el trabajo async real (monocromo, impresora).
+Future<void> _esperar(WidgetTester t) async {
   for (var i = 0; i < 10; i++) {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await t.pump();
@@ -324,7 +344,7 @@ void main() {
     await _tocarYEsperar(t, find.text('Terminar aquí'));
     expect(imp.impresas, [0, 1]);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('etiquetas_impresas'), ['A']);
+    expect(prefs.getStringList('etiquetas_impresas'), ['A#2', 'A#3']);
   });
 
   testWidgets('un pedido ya impreso sale desmarcado y se puede volver a marcar', (t) async {
@@ -351,7 +371,7 @@ void main() {
     await _tocarYEsperar(t, find.text('Imprimir (2)'));
     expect(find.text('Listo: 2 impresas'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('etiquetas_impresas'), ['A']);
+    expect(prefs.getStringList('etiquetas_impresas'), ['A#2', 'A#3']);
   });
 
   testWidgets('aviso: un pedido de 3 etiquetas avisa "lote listo" al terminar', (t) async {
@@ -395,7 +415,7 @@ void main() {
     await _montar(t, _Imp());
     await t.tap(find.byType(PopupMenuButton<String>));
     await t.pumpAndSettle();
-    await t.tap(find.text('Avisos con sonido'));
+    await t.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Avisos con sonido'));
     await t.pumpAndSettle();
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('etiquetas_avisos'), isFalse);
@@ -410,12 +430,67 @@ void main() {
     expect(find.text('Imprimir (3)'), findsOneWidget); // vuelve al inicio
     expect(imp.impresas, [0]);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('etiquetas_impresas'), isEmpty); // Ana no terminó
+    expect(prefs.getStringList('etiquetas_impresas'), ['A#2']); // la 1.ª sí salió
   });
 
   testWidgets('con un solo pedido no hay "Terminar aquí" en el error', (t) async {
     await _montar(t, _Imp(fallarEn: 1));
     await _tocarYEsperar(t, find.text('Imprimir (3)'));
     expect(find.text('Terminar aquí'), findsNothing);
+  });
+
+  testWidgets('continuo: cuenta 5 s y sigue solo con el siguiente pedido', (t) async {
+    t.view.physicalSize = const Size(2400, 4800);
+    addTearDown(t.view.reset);
+    final imp = _Imp();
+    await _montar(t, imp, pedidos: [_ana, _luis], continuo: true);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(find.text('Listo el pedido de Ana (2). Siguiente: Luis (1) en 5 s'), findsOneWidget);
+    expect(find.text('Pausar'), findsOneWidget);
+
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Listo el pedido de Ana (2). Siguiente: Luis (1) en 4 s'), findsOneWidget);
+    await t.pump(const Duration(seconds: 4));
+    await _esperar(t);
+    expect(imp.impresas, [0, 1, 0]);
+    expect(find.text('Listo: 2 pedidos'), findsOneWidget);
+  });
+
+  testWidgets('continuo: "Pausar" deja "Imprimir siguiente pedido"', (t) async {
+    final imp = _Imp();
+    await _montar(t, imp, pedidos: [_ana, _luis], continuo: true);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    await t.tap(find.text('Pausar'));
+    await t.pump();
+    await t.pump(const Duration(seconds: 10));
+    expect(imp.impresas, [0, 1]);
+    await _tocarYEsperar(t, find.text('Imprimir siguiente pedido'));
+    expect(imp.impresas, [0, 1, 0]);
+  });
+
+  testWidgets('si no se puede preparar el siguiente pedido, vuelve a la pausa', (t) async {
+    const kayali = Perfume(idPerfume: '14', marca: 'Kayali', nombre: 'Vanilla');
+    const sol = PedidoEtiquetas(
+        idCompra: 'C', cliente: 'Sol', perfumes: [kayali], claves: ['C#5']);
+    final imp = _Imp();
+    await _montar(t, imp, pedidos: [_ana, sol], fallaRenderDe: 'Vanilla');
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    await _tocarYEsperar(t, find.text('Imprimir siguiente pedido'));
+    expect(imp.impresas, [0, 1]);
+    expect(find.textContaining('No se pudo preparar la etiqueta de Vanilla'), findsOneWidget);
+    expect(find.text('Listo el pedido de Ana (2). Siguiente: Sol (1)'), findsOneWidget);
+    expect(find.text('Imprimir siguiente pedido'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('etiquetas_impresas'), ['A#2', 'A#3']);
+  });
+
+  testWidgets('menú "Seguir solo entre pedidos" lo apaga y lo guarda', (t) async {
+    await _montar(t, _Imp(), continuo: true);
+    await t.tap(find.byType(PopupMenuButton<String>));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Seguir solo entre pedidos'));
+    await t.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('etiquetas_continuo'), isFalse);
   });
 }

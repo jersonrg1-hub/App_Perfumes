@@ -18,8 +18,9 @@ class NiimbotImpresora implements ImpresoraEtiquetas {
     totalPages: 1,
     density: 3,
     labelType: LabelType.withGaps,
-    // 100 ms amontonaba consultas ('Future already completed').
-    statusPollIntervalMs: 300,
+    // 100 ms amontonaba consultas ('Future already completed'); 200 ms es el
+    // punto medio (2027-01-01). Si ese error vuelve, regresar a 300.
+    statusPollIntervalMs: 200,
     statusTimeoutMs: 15000,
   );
 

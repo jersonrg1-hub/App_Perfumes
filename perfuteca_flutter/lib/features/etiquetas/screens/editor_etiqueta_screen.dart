@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -28,9 +29,20 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
   List<TextEditingController> _textos = [];
   List<bool> _chicas = [];
   FuenteEtiqueta? _original;
-  ui.Image? _vista;
+
+  /// Canva o imagen propia tal cual (solo si la original no es generada).
+  ui.Image? _vistaOriginal;
+  String? _errorOriginal;
+
+  /// Cómo queda la etiqueta generada con las líneas actuales.
+  ui.Image? _vistaGenerada;
+  String? _errorGenerada;
+
+  /// Sube en cada render: solo el último actualiza la vista.
+  int _render = 0;
 
   String get _id => normalizeId(widget.perfume.idPerfume);
+  bool get _esCanva => _original is FuenteAsset || _original is FuenteArchivo;
 
   @override
   void initState() {
@@ -42,7 +54,14 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
       ref, fuenteEtiquetaProvider(widget.perfume).future, (FuenteEtiqueta f) async => f);
 
   Future<void> _cargar() async {
-    final fuente = await _fuente();
+    final FuenteEtiqueta fuente;
+    try {
+      fuente = await _fuente();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorGenerada = '$e');
+      return;
+    }
     final List<LineaEtiqueta> lineas = fuente is FuenteGenerada
         ? fuente.lineas ?? lineasAutomaticasDe(fuente)
         : [LineaEtiqueta(widget.perfume.nombre.toUpperCase())];
@@ -52,7 +71,23 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
       _textos = [for (final l in lineas) TextEditingController(text: l.texto)];
       _chicas = [for (final l in lineas) l.chica];
     });
-    await _refrescar(usarOriginal: fuente is! FuenteGenerada);
+    if (fuente is! FuenteGenerada) unawaited(_renderOriginal(fuente));
+    await _refrescar();
+  }
+
+  Future<void> _renderOriginal(FuenteEtiqueta fuente) async {
+    try {
+      final recursos = await ref.read(recursosEtiquetaProvider.future);
+      final img = await renderEtiqueta(fuente, recursos);
+      if (!mounted) {
+        img.dispose();
+        return;
+      }
+      setState(() => _vistaOriginal = img);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorOriginal = '$e');
+    }
   }
 
   List<LineaEtiqueta> get _lineas => [
@@ -82,25 +117,45 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
         lineas: _lineas);
   }
 
-  Future<void> _refrescar({bool usarOriginal = false}) async {
-    final recursos = await ref.read(recursosEtiquetaProvider.future);
-    final fuente = usarOriginal && _original != null ? _original! : await _generada();
-    final img = await renderEtiqueta(fuente, recursos);
-    if (!mounted) return;
-    setState(() => _vista = img);
+  Future<void> _refrescar() async {
+    final n = ++_render;
+    try {
+      final recursos = await ref.read(recursosEtiquetaProvider.future);
+      final img = await renderEtiqueta(await _generada(), recursos);
+      if (!mounted || n != _render) {
+        img.dispose(); // llegó tarde: ya hay uno más nuevo
+        return;
+      }
+      final vieja = _vistaGenerada;
+      setState(() {
+        _vistaGenerada = img;
+        _errorGenerada = null;
+      });
+      vieja?.dispose(); // RawImage pinta su propia copia (clone)
+    } catch (e) {
+      if (!mounted || n != _render) return;
+      setState(() => _errorGenerada = '$e');
+    }
+  }
+
+  void _alCambiar() {
+    setState(() {}); // habilitar/deshabilitar Guardar
+    _refrescar();
   }
 
   Future<void> _guardarYSalir(Future<void> Function() accion) async {
+    // Antes del await: después la pantalla puede estar cerrada.
+    final version = ref.read(ajustesEtiquetasVersionProvider.notifier);
     await accion();
-    ref.read(ajustesEtiquetasVersionProvider.notifier).state++;
+    version.state++;
     if (!mounted) return;
     Navigator.of(context).pop();
   }
 
   Future<void> _usarImagenPropia() async {
-    final x = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (x == null) return;
     final store = ref.read(ajustesEtiquetasStoreProvider);
+    final x = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (x == null || !mounted) return;
     await _guardarYSalir(() async {
       final ruta = await store.copiarImagen(x.path, 'perfume_$_id');
       await store.guardarPerfume(_id, EtiquetaAjuste(imagenPropiaPath: ruta));
@@ -112,31 +167,37 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
     for (final c in _textos) {
       c.dispose();
     }
+    _vistaOriginal?.dispose();
+    _vistaGenerada?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final store = ref.read(ajustesEtiquetasStoreProvider);
-    final esCanva = _original is FuenteAsset || _original is FuenteArchivo;
+    final esCanva = _esCanva;
+    final sinLineas = _lineas.isEmpty;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(backgroundColor: AppColors.surface, title: Text(widget.perfume.nombre)),
       body: ListView(
         padding: const EdgeInsets.all(AppSpacing.lg),
         children: [
-          AspectRatio(
-            aspectRatio: kAnchoEtiqueta / kAltoEtiqueta,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                  // Papel de la etiqueta: blanco literal (no hay token blanco puro).
-                  color: Colors.white,
-                  border: Border.all(color: AppColors.primaryLight)),
-              child: _vista == null
-                  ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-                  : RawImage(image: _vista, fit: BoxFit.contain),
-            ),
-          ),
+          if (esCanva) ...[
+            const Text('Actual', style: AppTextStyles.sectionLabel),
+            const SizedBox(height: AppSpacing.xs),
+            _VistaEtiqueta(
+                key: const ValueKey('vista_original'),
+                imagen: _vistaOriginal,
+                error: _errorOriginal),
+            const SizedBox(height: AppSpacing.lg),
+            const Text('Cómo quedaría generada', style: AppTextStyles.sectionLabel),
+            const SizedBox(height: AppSpacing.xs),
+          ],
+          _VistaEtiqueta(
+              key: const ValueKey('vista_generada'),
+              imagen: _vistaGenerada,
+              error: _errorGenerada),
           const SizedBox(height: AppSpacing.lg),
           if (esCanva)
             const Text(
@@ -150,7 +211,7 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
                   controller: _textos[i],
                   textCapitalization: TextCapitalization.characters,
                   decoration: InputDecoration(labelText: 'Línea ${i + 1}'),
-                  onChanged: (_) => _refrescar(),
+                  onChanged: (_) => _alCambiar(),
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
@@ -186,8 +247,10 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
             ),
           const SizedBox(height: AppSpacing.lg),
           FilledButton(
-            onPressed: () => _guardarYSalir(
-                () => store.guardarPerfume(_id, EtiquetaAjuste(lineas: _lineas))),
+            onPressed: sinLineas
+                ? null
+                : () => _guardarYSalir(
+                    () => store.guardarPerfume(_id, EtiquetaAjuste(lineas: _lineas))),
             child: Text(esCanva ? 'Reemplazar por etiqueta generada' : 'Guardar'),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -204,4 +267,33 @@ class _EditorState extends ConsumerState<EditorEtiquetaScreen> {
       ),
     );
   }
+}
+
+/// Papel de la etiqueta con la imagen, un spinner o el error.
+class _VistaEtiqueta extends StatelessWidget {
+  const _VistaEtiqueta({super.key, required this.imagen, required this.error});
+  final ui.Image? imagen;
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) => AspectRatio(
+        aspectRatio: kAnchoEtiqueta / kAltoEtiqueta,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+              // Papel de la etiqueta: blanco literal (no hay token blanco puro).
+              color: Colors.white,
+              border: Border.all(color: AppColors.primaryLight)),
+          child: error != null
+              ? Center(
+                  child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  child: Text('No se pudo dibujar la etiqueta: $error',
+                      style: AppTextStyles.bodySmall.copyWith(color: AppColors.error),
+                      textAlign: TextAlign.center),
+                ))
+              : imagen == null
+                  ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                  : RawImage(image: imagen, fit: BoxFit.contain),
+        ),
+      );
 }

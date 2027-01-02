@@ -6,6 +6,7 @@ import 'package:perfuteca/features/ventas/screens/pendientes_screen.dart';
 import 'package:perfuteca/models/orden_agrupada.dart';
 import 'package:perfuteca/models/perfume.dart';
 import 'package:perfuteca/models/venta.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _yara = Perfume(idPerfume: '12', marca: 'Lattafa', nombre: 'Yara');
 
@@ -28,6 +29,7 @@ Future<void> _pump(WidgetTester tester, Map<String, Perfume> perfumes) async {
 
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('el botón cuenta un frasco por ítem en catálogo', (tester) async {
     await _pump(tester, {'12': _yara});
@@ -48,5 +50,13 @@ void main() {
   testWidgets('con catálogo aún vacío no avisa nada', (tester) async {
     await _pump(tester, {});
     expect(find.textContaining('Sin etiquetas'), findsNothing);
+  });
+
+  testWidgets('pedido ya impreso: chip y "Reimprimir etiquetas"', (tester) async {
+    SharedPreferences.setMockInitialValues({'etiquetas_impresas': ['C1']});
+    await _pump(tester, {'12': _yara});
+    await tester.pumpAndSettle();
+    expect(find.text('Etiquetas impresas'), findsOneWidget);
+    expect(find.text('Reimprimir etiquetas (2)'), findsOneWidget);
   });
 }

@@ -167,8 +167,11 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
   }
 
   void _terminoTramo(List<TramoLote> tramos) {
-    final id = _pedidos[tramos[_tramo].pedido].idCompra;
-    if (id != null) ref.read(etiquetasImpresasProvider.notifier).marcar(id);
+    final t = tramos[_tramo];
+    final claves = _pedidos[t.pedido].claves;
+    if (claves.isNotEmpty) {
+      ref.read(etiquetasImpresasProvider.notifier).marcar([for (final f in t.filas) claves[f]]);
+    }
     if (_tramo + 1 < tramos.length) setState(() => _enPausa = true);
   }
 

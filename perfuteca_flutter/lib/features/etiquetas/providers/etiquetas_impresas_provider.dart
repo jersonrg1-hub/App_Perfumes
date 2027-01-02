@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:perfuteca/features/etiquetas/etiquetas_orden.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Pedidos (idCompra) con sus etiquetas ya impresas. Solo en el celular.
+/// Frascos con su etiqueta ya impresa ([claveFrasco]; una clave sin `#` es un
+/// pedido entero, guardado antes de recordar por frasco). Solo en el celular.
 class EtiquetasImpresasNotifier extends AsyncNotifier<Set<String>> {
   static const _k = 'etiquetas_impresas';
 
@@ -9,16 +11,23 @@ class EtiquetasImpresasNotifier extends AsyncNotifier<Set<String>> {
   Future<Set<String>> build() async =>
       ((await SharedPreferences.getInstance()).getStringList(_k) ?? const <String>[]).toSet();
 
-  Future<void> marcar(String idCompra) async {
-    final actual = await future;
-    if (actual.contains(idCompra)) return;
-    await _guardar({...actual, idCompra});
+  Future<void> marcar(Iterable<String> claves) async {
+    await future;
+    // El estado, no el future: otra marca pudo entrar mientras esperaba.
+    final actual = state.requireValue;
+    final nuevo = {...actual, ...claves};
+    if (nuevo.length == actual.length) return;
+    await _guardar(nuevo);
   }
 
-  /// Quita los que ya no están en Pendientes (entregados o anulados).
+  /// Quita las de pedidos que ya no están en Pendientes (entregados o anulados).
   Future<void> podar(Set<String> vigentes) async {
-    final actual = await future;
-    final quedan = actual.intersection(vigentes);
+    await future;
+    final actual = state.requireValue;
+    final quedan = {
+      for (final c in actual)
+        if (vigentes.contains(idCompraDeClave(c))) c,
+    };
     if (quedan.length == actual.length) return;
     await _guardar(quedan);
   }

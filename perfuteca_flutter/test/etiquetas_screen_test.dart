@@ -67,8 +67,9 @@ Future<ui.Image> _blanca() => _llena(0xFFFFFFFF);
 
 const yara = Perfume(idPerfume: '12', marca: 'Lattafa', nombre: 'Yara');
 const habik = Perfume(idPerfume: '13', marca: 'Lattafa', nombre: 'Habik');
-const _ana = PedidoEtiquetas(idCompra: 'A', cliente: 'Ana', perfumes: [yara, habik]);
-const _luis = PedidoEtiquetas(idCompra: 'B', cliente: 'Luis', perfumes: [yara]);
+const _ana = PedidoEtiquetas(
+    idCompra: 'A', cliente: 'Ana', perfumes: [yara, habik], claves: ['A#2', 'A#3']);
+const _luis = PedidoEtiquetas(idCompra: 'B', cliente: 'Luis', perfumes: [yara], claves: ['B#4']);
 
 
 Future<void> _montar(WidgetTester t, _Imp imp,
@@ -324,7 +325,7 @@ void main() {
     await _tocarYEsperar(t, find.text('Terminar aquí'));
     expect(imp.impresas, [0, 1]);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('etiquetas_impresas'), ['A']);
+    expect(prefs.getStringList('etiquetas_impresas'), ['A#2', 'A#3']);
   });
 
   testWidgets('un pedido ya impreso sale desmarcado y se puede volver a marcar', (t) async {
@@ -351,7 +352,7 @@ void main() {
     await _tocarYEsperar(t, find.text('Imprimir (2)'));
     expect(find.text('Listo: 2 impresas'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('etiquetas_impresas'), ['A']);
+    expect(prefs.getStringList('etiquetas_impresas'), ['A#2', 'A#3']);
   });
 
   testWidgets('aviso: un pedido de 3 etiquetas avisa "lote listo" al terminar', (t) async {

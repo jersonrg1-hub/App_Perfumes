@@ -279,8 +279,7 @@ class _BotonEtiquetasGrupo extends ConsumerWidget {
     if (pedidos.length < 2) return const SizedBox.shrink();
     final impresos =
         ref.watch(etiquetasImpresasProvider).valueOrNull ?? const <String>{};
-    final faltan =
-        pedidos.where((p) => !impresos.contains(p.idCompra)).length;
+    final faltan = pedidos.where((p) => !pedidoImpreso(impresos, p)).length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
           AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),

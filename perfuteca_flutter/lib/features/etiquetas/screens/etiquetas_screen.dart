@@ -249,7 +249,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
               : marcadas == pedido.perfumes.length
                   ? true
                   : null,
-          yaImpreso: pedido.idCompra != null && impresos.contains(pedido.idCompra),
+          yaImpreso: pedidoImpreso(impresos, pedido),
           onCambiar: bloqueado
               ? null
               : () => _cambiarLote(() {

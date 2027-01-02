@@ -413,11 +413,9 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                       ),
                     );
                   }
-                  final impresa = ref
-                          .watch(etiquetasImpresasProvider)
-                          .valueOrNull
-                          ?.contains(orden.idCompra) ??
-                      false;
+                  final impresa = pedidoImpreso(
+                      ref.watch(etiquetasImpresasProvider).valueOrNull ?? const <String>{},
+                      PedidoEtiquetas.deOrden(orden, widget.perfumesMap));
                   return Padding(
                     padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                     child: Column(

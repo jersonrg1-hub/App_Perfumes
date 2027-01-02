@@ -420,9 +420,9 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                       child: OutlinedButton.icon(
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => EtiquetasScreen(
-                                perfumes: e.perfumes,
-                                sinCatalogo: e.sinCatalogo),
+                            builder: (_) => EtiquetasScreen(pedidos: [
+                              PedidoEtiquetas.deOrden(orden, widget.perfumesMap)
+                            ]),
                           ),
                         ),
                         icon: const Icon(Icons.label_outline_rounded, size: 16),

@@ -5,6 +5,8 @@ import 'package:perfuteca/features/etiquetas/etiqueta_ids.dart';
 import 'package:perfuteca/features/etiquetas/etiqueta_renderer.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresora_etiquetas.dart';
+import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
+import 'package:perfuteca/features/etiquetas/providers/etiquetas_impresas_provider.dart';
 import 'package:perfuteca/features/etiquetas/providers/etiquetas_provider.dart';
 import 'package:perfuteca/features/etiquetas/screens/editor_etiqueta_screen.dart';
 import 'package:perfuteca/models/perfume.dart';
@@ -12,29 +14,41 @@ import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
 import 'package:perfuteca/theme/app_text_styles.dart';
 
-/// Vista previa e impresión de un lote: una etiqueta por frasco.
+/// Vista previa e impresión de un lote: una etiqueta por frasco, pedido por
+/// pedido (con varios pedidos, pausa entre uno y otro).
 class EtiquetasScreen extends ConsumerStatefulWidget {
-  const EtiquetasScreen({super.key, required this.perfumes, this.sinCatalogo = 0});
-  final List<Perfume> perfumes;
-  final int sinCatalogo;
+  const EtiquetasScreen({super.key, required this.pedidos});
+  final List<PedidoEtiquetas> pedidos;
 
   @override
   ConsumerState<EtiquetasScreen> createState() => _EtiquetasScreenState();
 }
 
 class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
-  late final Set<int> _incluidas = {for (var i = 0; i < widget.perfumes.length; i++) i};
+  /// Filas marcadas: (pedido, fila).
+  late Set<(int, int)> _incluidas;
+
+  /// La usuaria ya cambió la selección (no rehacerla al cargar los impresos).
+  bool _tocado = false;
   int _copias = 1;
 
   /// Pasando las etiquetas a bits (antes de que el controller conecte).
   bool _preparando = false;
 
-  bool get _unaSola => widget.perfumes.length == 1;
+  /// Tramo (pedido) que se imprime o se imprimió último.
+  int _tramo = 0;
 
-  List<Perfume> get _aImprimir => [
-        for (var i = 0; i < widget.perfumes.length; i++)
-          if (_incluidas.contains(i))
-            for (var c = 0; c < (_unaSola ? _copias : 1); c++) widget.perfumes[i],
+  /// Terminó un pedido y quedan otros: espera "Imprimir siguiente pedido".
+  bool _enPausa = false;
+
+  List<PedidoEtiquetas> get _pedidos => widget.pedidos;
+  bool get _varios => _pedidos.length > 1;
+  bool get _unaSola => _pedidos.fold(0, (s, p) => s + p.perfumes.length) == 1;
+  List<TramoLote> get _tramos => tramosLote(_pedidos, _incluidas);
+
+  List<Perfume> _perfumesDe(TramoLote t) => [
+        for (final f in t.filas)
+          for (var c = 0; c < (_unaSola ? _copias : 1); c++) _pedidos[t.pedido].perfumes[f],
       ];
 
   late final ImpresoraEtiquetas _impresora;
@@ -44,6 +58,14 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
     super.initState();
     // Guardada aquí: en dispose no se usa ref.
     _impresora = ref.read(impresoraEtiquetasProvider);
+    final impresos = ref.read(etiquetasImpresasProvider).valueOrNull;
+    _incluidas = incluidasIniciales(_pedidos, impresos ?? const {});
+    if (impresos == null && _varios) {
+      ref.read(etiquetasImpresasProvider.future).then((s) {
+        if (!mounted || _tocado) return;
+        setState(() => _incluidas = incluidasIniciales(_pedidos, s));
+      }, onError: (_) {});
+    }
   }
 
   @override
@@ -54,10 +76,20 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
     super.dispose();
   }
 
+  /// Vuelve al primer pedido sin marcas de "impresa".
+  void _alInicio() {
+    _tramo = 0;
+    _enPausa = false;
+    ref.read(impresionControllerProvider.notifier).reiniciar();
+  }
+
   /// Cambió qué se imprime: las marcas de "impresa" del lote anterior sobran.
   void _cambiarLote(VoidCallback cambio) {
-    setState(cambio);
-    ref.read(impresionControllerProvider.notifier).reiniciar();
+    setState(() {
+      _tocado = true;
+      cambio();
+      _alInicio();
+    });
   }
 
   Future<bool> _confirmarSalir() async =>
@@ -78,8 +110,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
       false;
 
   /// null si la pantalla se cerró o una etiqueta no se pudo preparar.
-  Future<List<EtiquetaBits>?> _bits() async {
-    final lista = _aImprimir;
+  Future<List<EtiquetaBits>?> _bits(List<Perfume> lista) async {
     final out = <EtiquetaBits>[];
     for (var i = 0; i < lista.length; i++) {
       if (!mounted) return null;
@@ -100,24 +131,51 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
     return out;
   }
 
-  /// Prepara las etiquetas otra vez (toma lo editado) e imprime desde [desde].
+  /// Prepara el pedido actual otra vez (toma lo editado) e imprime desde [desde].
   Future<void> _imprimir({int desde = 0}) async {
     if (_preparando) return;
+    final tramos = _tramos;
+    if (_tramo >= tramos.length) return;
     setState(() => _preparando = true);
     final List<EtiquetaBits>? bits;
     try {
-      bits = await _bits();
+      bits = await _bits(_perfumesDe(tramos[_tramo]));
     } finally {
       if (mounted) setState(() => _preparando = false);
     }
     if (!mounted || bits == null) return;
-    await ref.read(impresionControllerProvider.notifier).imprimir(bits, desde: desde);
+    final controller = ref.read(impresionControllerProvider.notifier);
+    await controller.imprimir(bits, desde: desde);
+    if (!mounted) return;
+    if (ref.read(impresionControllerProvider).fase == FaseImpresion.terminada) {
+      _terminoTramo(tramos);
+    }
+  }
+
+  void _terminoTramo(List<TramoLote> tramos) {
+    final id = _pedidos[tramos[_tramo].pedido].idCompra;
+    if (id != null) ref.read(etiquetasImpresasProvider.notifier).marcar(id);
+    if (_tramo + 1 < tramos.length) setState(() => _enPausa = true);
+  }
+
+  void _imprimirTodo() {
+    setState(_alInicio);
+    _imprimir();
+  }
+
+  void _siguientePedido() {
+    setState(() {
+      _tramo++;
+      _enPausa = false;
+    });
+    ref.read(impresionControllerProvider.notifier).reiniciar();
+    _imprimir();
   }
 
   Future<void> _guardarImagenes() async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final lista = _aImprimir;
+      final lista = [for (final t in _tramos) ..._perfumesDe(t)];
       for (var i = 0; i < lista.length; i++) {
         final png = await usarProvider(ref, etiquetaImagenProvider(lista[i]).future, aPng);
         await Gal.putImageBytes(png,
@@ -133,22 +191,74 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
   @override
   Widget build(BuildContext context) {
     final estado = ref.watch(impresionControllerProvider);
+    final impresos = ref.watch(etiquetasImpresasProvider).valueOrNull ?? const <String>{};
     final ocupado = _preparando ||
         estado.fase == FaseImpresion.conectando ||
         estado.fase == FaseImpresion.imprimiendo;
-    // Tras un error el lote queda fijo hasta reintentar o empezar de nuevo.
-    final bloqueado = ocupado || estado.fase == FaseImpresion.error;
-    final n = _aImprimir.length;
+    // Tras un error o en la pausa el lote queda fijo.
+    final bloqueado = ocupado || _enPausa || estado.fase == FaseImpresion.error;
     final imprimiendo =
         estado.fase == FaseImpresion.conectando || estado.fase == FaseImpresion.imprimiendo;
     final falla = estado.fallaEn ?? 0;
+    final tramos = _tramos;
+    final n = tramos.fold(0, (s, t) => s + _perfumesDe(t).length);
+    final actual = _tramo < tramos.length ? _pedidos[tramos[_tramo].pedido] : null;
+    final sinCatalogo = _pedidos.fold(0, (s, p) => s + p.sinCatalogo);
 
-    // Posición en el lote de cada fila marcada (1, 2, 3… en el orden en que salen).
-    var siguiente = 0;
-    final posicion = [
-      for (var i = 0; i < widget.perfumes.length; i++)
-        _incluidas.contains(i) ? siguiente++ : null,
-    ];
+    EstadoEtiqueta estadoFila(int ti, int pos) => ti < _tramo
+        ? EstadoEtiqueta.impresa
+        : ti > _tramo
+            ? EstadoEtiqueta.pendiente
+            : estadoEtiqueta(estado, pos);
+
+    final filas = <Widget>[];
+    var g = 0; // índice global de fila (claves de los tests)
+    for (var p = 0; p < _pedidos.length; p++) {
+      final pedido = _pedidos[p];
+      final ti = tramos.indexWhere((t) => t.pedido == p);
+      if (_varios) {
+        final marcadas = [
+          for (var f = 0; f < pedido.perfumes.length; f++)
+            if (_incluidas.contains((p, f))) f
+        ].length;
+        filas.add(_EncabezadoPedido(
+          key: ValueKey('pedido_$p'),
+          nombre: pedido.nombre,
+          cantidad: pedido.perfumes.length,
+          valor: marcadas == 0
+              ? false
+              : marcadas == pedido.perfumes.length
+                  ? true
+                  : null,
+          yaImpreso: pedido.idCompra != null && impresos.contains(pedido.idCompra),
+          onCambiar: bloqueado
+              ? null
+              : () => _cambiarLote(() {
+                    final todas = marcadas == pedido.perfumes.length;
+                    for (var f = 0; f < pedido.perfumes.length; f++) {
+                      todas ? _incluidas.remove((p, f)) : _incluidas.add((p, f));
+                    }
+                  }),
+        ));
+      }
+      for (var f = 0; f < pedido.perfumes.length; f++) {
+        final pos = ti < 0 ? -1 : tramos[ti].filas.indexOf(f);
+        final clave = (p, f);
+        filas.add(_FilaEtiqueta(
+          indice: g++,
+          perfume: pedido.perfumes[f],
+          incluida: _incluidas.contains(clave),
+          // Una sola etiqueta (con copias): el avance ya va en el texto.
+          numero: _unaSola || pos < 0 ? null : pos + 1,
+          estado: _unaSola || pos < 0 ? EstadoEtiqueta.pendiente : estadoFila(ti, pos),
+          onIncluir: bloqueado
+              ? null
+              : (v) => _cambiarLote(() => v ? _incluidas.add(clave) : _incluidas.remove(clave)),
+          // Editar a mitad de un lote no cambiaría lo que ya se está enviando.
+          editable: !ocupado,
+        ));
+      }
+    }
 
     return PopScope(
       canPop: !imprimiendo,
@@ -172,30 +282,15 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
         body: ListView(
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
-            if (widget.sinCatalogo > 0)
+            if (sinCatalogo > 0)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.md),
                 child: Text(
-                  '${widget.sinCatalogo} frasco(s) sin perfume en el catálogo: sin etiqueta.',
+                  '$sinCatalogo frasco(s) sin perfume en el catálogo: sin etiqueta.',
                   style: AppTextStyles.bodySmall.copyWith(color: AppColors.warning),
                 ),
               ),
-            for (var i = 0; i < widget.perfumes.length; i++)
-              _FilaEtiqueta(
-                indice: i,
-                perfume: widget.perfumes[i],
-                incluida: _incluidas.contains(i),
-                // Una sola etiqueta (con copias): el avance ya va en el texto.
-                numero: _unaSola || posicion[i] == null ? null : posicion[i]! + 1,
-                estado: _unaSola || posicion[i] == null
-                    ? EstadoEtiqueta.pendiente
-                    : estadoEtiqueta(estado, posicion[i]!),
-                onIncluir: bloqueado
-                    ? null
-                    : (v) => _cambiarLote(() => v ? _incluidas.add(i) : _incluidas.remove(i)),
-                // Editar a mitad de un lote no cambiaría lo que ya se está enviando.
-                editable: !ocupado,
-              ),
+            ...filas,
           ],
         ),
         bottomNavigationBar: SafeArea(
@@ -203,62 +298,146 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
             padding: const EdgeInsets.all(AppSpacing.lg),
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_preparando)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                    child: Text('Preparando etiquetas…',
-                        style: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
-                        textAlign: TextAlign.center),
-                  )
-                else
-                  _EstadoImpresion(estado: estado),
-                if (_unaSola)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      IconButton(
-                          onPressed: !bloqueado && _copias > 1
-                              ? () => _cambiarLote(() => _copias--)
-                              : null,
-                          icon: const Icon(Icons.remove_circle_outline)),
-                      Text('$_copias copia${_copias == 1 ? '' : 's'}',
-                          style: AppTextStyles.body),
-                      IconButton(
-                          onPressed: bloqueado ? null : () => _cambiarLote(() => _copias++),
-                          icon: const Icon(Icons.add_circle_outline)),
-                    ],
-                  ),
-                SizedBox(
-                  width: double.infinity,
-                  child: estado.fase == FaseImpresion.error
-                      ? FilledButton.icon(
-                          onPressed: _preparando ? null : () => _imprimir(desde: falla),
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: Text('Reintentar desde la ${falla + 1}'),
+              children: _enPausa
+                  ? _barraPausa(tramos)
+                  : [
+                      if (_preparando)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          child: Text('Preparando etiquetas…',
+                              style: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
+                              textAlign: TextAlign.center),
                         )
-                      : FilledButton.icon(
-                          onPressed: ocupado || n == 0 ? null : _imprimir,
-                          icon: const Icon(Icons.print_rounded),
-                          label: Text('Imprimir ($n)'),
+                      else
+                        _EstadoImpresion(
+                          estado: estado,
+                          prefijo: _varios && actual != null ? '${actual.nombre}: ' : '',
+                          listo: _varios ? 'Listo: ${tramos.length} pedidos' : null,
                         ),
-                ),
-                // Si falló al terminar, la etiqueta pudo salir igual: no repetirla.
-                if (estado.fase == FaseImpresion.error && !estado.fallaAlConectar)
-                  TextButton(
-                    onPressed: _preparando ? null : () => _imprimir(desde: falla + 1),
-                    child: Text(falla + 1 >= estado.total
-                        ? 'La ${falla + 1} sí salió: terminar'
-                        : 'La ${falla + 1} sí salió: seguir con la ${falla + 2}'),
-                  ),
-                if (estado.fase == FaseImpresion.error)
-                  TextButton(
-                    onPressed: _preparando ? null : _imprimir,
-                    child: const Text('Empezar de nuevo'),
-                  ),
-              ],
+                      if (_unaSola)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(
+                                onPressed: !bloqueado && _copias > 1
+                                    ? () => _cambiarLote(() => _copias--)
+                                    : null,
+                                icon: const Icon(Icons.remove_circle_outline)),
+                            Text('$_copias copia${_copias == 1 ? '' : 's'}',
+                                style: AppTextStyles.body),
+                            IconButton(
+                                onPressed: bloqueado ? null : () => _cambiarLote(() => _copias++),
+                                icon: const Icon(Icons.add_circle_outline)),
+                          ],
+                        ),
+                      SizedBox(
+                        width: double.infinity,
+                        child: estado.fase == FaseImpresion.error
+                            ? FilledButton.icon(
+                                onPressed: _preparando ? null : () => _imprimir(desde: falla),
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: Text('Reintentar desde la ${falla + 1}'),
+                              )
+                            : FilledButton.icon(
+                                onPressed: ocupado || n == 0 ? null : _imprimirTodo,
+                                icon: const Icon(Icons.print_rounded),
+                                label: Text('Imprimir ($n)'),
+                              ),
+                      ),
+                      // Si falló al terminar, la etiqueta pudo salir igual: no repetirla.
+                      if (estado.fase == FaseImpresion.error && !estado.fallaAlConectar)
+                        TextButton(
+                          onPressed: _preparando ? null : () => _imprimir(desde: falla + 1),
+                          child: Text(falla + 1 >= estado.total
+                              ? 'La ${falla + 1} sí salió: terminar'
+                              : 'La ${falla + 1} sí salió: seguir con la ${falla + 2}'),
+                        ),
+                      if (estado.fase == FaseImpresion.error)
+                        TextButton(
+                          onPressed: _preparando ? null : _imprimir,
+                          child: Text(_varios ? 'Empezar de nuevo este pedido' : 'Empezar de nuevo'),
+                        ),
+                    ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _barraPausa(List<TramoLote> tramos) {
+    final hecho = tramos[_tramo], sig = tramos[_tramo + 1];
+    return [
+      Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+        child: Text(
+          'Listo el pedido de ${_pedidos[hecho.pedido].nombre} (${_perfumesDe(hecho).length}). '
+          'Siguiente: ${_pedidos[sig.pedido].nombre} (${_perfumesDe(sig).length})',
+          style: AppTextStyles.body.copyWith(color: AppColors.success),
+          textAlign: TextAlign.center,
+        ),
+      ),
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: _siguientePedido,
+          icon: const Icon(Icons.print_rounded),
+          label: const Text('Imprimir siguiente pedido'),
+        ),
+      ),
+      TextButton(
+        onPressed: () => setState(_alInicio),
+        child: const Text('Terminar aquí'),
+      ),
+    ];
+  }
+}
+
+/// Cliente del pedido, con una casilla para todas sus etiquetas.
+class _EncabezadoPedido extends StatelessWidget {
+  const _EncabezadoPedido({
+    super.key,
+    required this.nombre,
+    required this.cantidad,
+    required this.valor,
+    required this.yaImpreso,
+    required this.onCambiar,
+  });
+  final String nombre;
+  final int cantidad;
+
+  /// true = todas, false = ninguna, null = algunas.
+  final bool? valor;
+  final bool yaImpreso;
+  final VoidCallback? onCambiar;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
+      child: InkWell(
+        onTap: onCambiar,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        child: Row(
+          children: [
+            Checkbox(
+              tristate: true,
+              value: valor,
+              onChanged: onCambiar == null ? null : (_) => onCambiar!(),
+            ),
+            Flexible(
+              child: Text(nombre,
+                  style: AppTextStyles.body.copyWith(fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Text('($cantidad)',
+                style: AppTextStyles.bodySmall.copyWith(color: AppColors.textMuted)),
+            if (yaImpreso) ...[
+              const SizedBox(width: AppSpacing.sm),
+              Text('✓ ya impresas',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.success)),
+            ],
+          ],
         ),
       ),
     );
@@ -394,8 +573,14 @@ class _NumeroEtiqueta extends StatelessWidget {
 }
 
 class _EstadoImpresion extends StatelessWidget {
-  const _EstadoImpresion({required this.estado});
+  const _EstadoImpresion({required this.estado, this.prefijo = '', this.listo});
   final EstadoImpresion estado;
+
+  /// Con varios pedidos: "Ana: " antes de "Imprimiendo…".
+  final String prefijo;
+
+  /// Texto al terminar en lugar de "Listo: N impresas".
+  final String? listo;
 
   @override
   Widget build(BuildContext context) {
@@ -403,8 +588,8 @@ class _EstadoImpresion extends StatelessWidget {
       FaseImpresion.inactiva => (null, null),
       FaseImpresion.conectando => ('Conectando con la impresora…', AppColors.textSecondary),
       FaseImpresion.imprimiendo =>
-        ('Imprimiendo ${estado.hechas + 1} de ${estado.total}…', AppColors.textSecondary),
-      FaseImpresion.terminada => ('Listo: ${estado.total} impresas', AppColors.success),
+        ('${prefijo}Imprimiendo ${estado.hechas + 1} de ${estado.total}…', AppColors.textSecondary),
+      FaseImpresion.terminada => (listo ?? 'Listo: ${estado.total} impresas', AppColors.success),
       FaseImpresion.error => (estado.mensaje, AppColors.error),
     };
     if (texto == null) return const SizedBox.shrink();

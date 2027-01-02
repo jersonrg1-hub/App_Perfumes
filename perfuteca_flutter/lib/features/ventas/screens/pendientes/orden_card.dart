@@ -397,6 +397,33 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   ),
                   const SizedBox(height: AppSpacing.sm),
                 ],
+                Builder(builder: (context) {
+                  final e = perfumesParaEtiquetas(orden, widget.perfumesMap);
+                  if (e.perfumes.isEmpty) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => EtiquetasScreen(
+                                perfumes: e.perfumes,
+                                sinCatalogo: e.sinCatalogo),
+                          ),
+                        ),
+                        icon: const Icon(Icons.label_outline_rounded, size: 16),
+                        label: Text('Etiquetas (${e.perfumes.length})'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primaryDark,
+                          side: const BorderSide(color: AppColors.primaryLight),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: AppSpacing.md),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(

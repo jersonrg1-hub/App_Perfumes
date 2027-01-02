@@ -5,6 +5,8 @@ import 'package:perfuteca/core/utils/direccion_mapa.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
+import 'package:perfuteca/features/etiquetas/etiquetas_orden.dart';
+import 'package:perfuteca/features/etiquetas/screens/etiquetas_screen.dart';
 import 'package:perfuteca/features/estadisticas/providers/estadisticas_provider.dart'
     show nowPeru;
 import 'package:perfuteca/features/ventas/providers/ventas_provider.dart';

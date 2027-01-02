@@ -1,7 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart';
+import 'package:perfuteca/features/etiquetas/etiqueta_fuente.dart';
+import 'package:perfuteca/features/etiquetas/etiqueta_ids.dart';
+import 'package:perfuteca/features/etiquetas/providers/etiquetas_provider.dart';
 import 'package:perfuteca/features/marcas/providers/marcas_provider.dart';
+import 'package:perfuteca/models/etiqueta_ajuste.dart';
 import 'package:perfuteca/theme/app_colors.dart';
 import 'package:perfuteca/theme/app_spacing.dart';
 import 'package:perfuteca/theme/app_text_styles.dart';
@@ -117,24 +124,23 @@ class _PerfumesPorMarca extends ConsumerWidget {
     return async.when(
       loading: () => const AppLoadingWidget(),
       error: (e, _) => AppErrorWidget(error: e),
-      data: (perfumes) => Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.xl, AppSpacing.md, AppSpacing.xl, 0,
-            ),
-            child: Row(
-              children: [
-                Text(
-                  '${perfumes.length} perfume${perfumes.length != 1 ? "s" : ""}',
-                  style: AppTextStyles.bodySmall,
-                ),
-              ],
+      // La tarjeta de etiqueta va dentro del scroll: fija arriba le quitaría
+      // demasiado alto a la grilla.
+      data: (perfumes) => CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(child: _EtiquetaMarcaCard(marca: marca)),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+              child: Text(
+                '${perfumes.length} perfume${perfumes.length != 1 ? "s" : ""}',
+                style: AppTextStyles.bodySmall,
+              ),
             ),
           ),
-          Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.all(AppSpacing.lg),
+          SliverPadding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            sliver: SliverGrid.builder(
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount:   2,
                 crossAxisSpacing: AppSpacing.md,
@@ -146,6 +152,95 @@ class _PerfumesPorMarca extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ── Etiqueta de la marca ──────────────────────────────────────────────────────
+
+/// Logo y estilo "marca arriba" que usan las etiquetas generadas de la marca.
+class _EtiquetaMarcaCard extends ConsumerStatefulWidget {
+  const _EtiquetaMarcaCard({required this.marca});
+  final String marca;
+
+  @override
+  ConsumerState<_EtiquetaMarcaCard> createState() => _EtiquetaMarcaCardState();
+}
+
+class _EtiquetaMarcaCardState extends ConsumerState<_EtiquetaMarcaCard> {
+  MarcaAjuste? _ajuste;
+  String get _slug => slugMarca(widget.marca);
+
+  @override
+  void initState() {
+    super.initState();
+    ref.read(ajustesEtiquetasStoreProvider).marca(_slug).then((a) {
+      if (mounted) setState(() => _ajuste = a);
+    });
+  }
+
+  Future<void> _guardar(MarcaAjuste a) async {
+    final version = ref.read(ajustesEtiquetasVersionProvider.notifier);
+    await ref.read(ajustesEtiquetasStoreProvider).guardarMarca(_slug, a);
+    version.state++;
+    if (mounted) setState(() => _ajuste = a);
+  }
+
+  Future<void> _cambiarLogo() async {
+    final x = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (x == null || !mounted) return;
+    final ruta = await ref
+        .read(ajustesEtiquetasStoreProvider)
+        .copiarImagen(x.path, 'logo_$_slug');
+    // Un logo nuevo reusa la ruta del anterior: sin esto se ve el viejo.
+    await FileImage(File(ruta)).evict();
+    if (!mounted) return;
+    await _guardar(
+        MarcaAjuste(marcaArriba: _ajuste?.marcaArriba, logoPropioPath: ruta));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final assets = ref.watch(catalogoAssetsEtiquetasProvider).valueOrNull;
+    final arriba = _ajuste?.marcaArriba ?? assets?.marcaArriba[_slug] ?? false;
+    final propio = _ajuste?.logoPropioPath;
+    final logo = propio != null
+        ? Image.file(File(propio), height: 48)
+        : (assets?.logos.contains(_slug) ?? false)
+            ? Image.asset(assetLogo(_slug), height: 48)
+            : Text(widget.marca.toUpperCase(), style: AppTextStyles.marca);
+    return Card(
+      margin: const EdgeInsets.all(AppSpacing.lg),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Etiqueta', style: AppTextStyles.heading2),
+            const SizedBox(height: AppSpacing.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: Align(alignment: Alignment.centerLeft, child: logo),
+                ),
+                TextButton(
+                  onPressed: _cambiarLogo,
+                  child: const Text('Cambiar logo'),
+                ),
+              ],
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Marca arriba'),
+              subtitle: const Text(
+                  'La marca va como primera línea (ej. PRADA / PARADOXE INTENSE)'),
+              value: arriba,
+              onChanged: (v) => _guardar(MarcaAjuste(
+                  marcaArriba: v, logoPropioPath: _ajuste?.logoPropioPath)),
+            ),
+          ],
+        ),
       ),
     );
   }

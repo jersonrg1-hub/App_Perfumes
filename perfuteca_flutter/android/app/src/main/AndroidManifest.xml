@@ -5,6 +5,10 @@
          minimizaba la app en vez de cerrar el sheet. Así atrás siempre pasa
          por Flutter, que decide (cerrar sheet/ruta o salir). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Impresora de etiquetas Niimbot (BLE). Solo Android 12+: la app vive en un solo celular (S25). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <application
         android:label="Perfuteca"
         android:name="${applicationName}"

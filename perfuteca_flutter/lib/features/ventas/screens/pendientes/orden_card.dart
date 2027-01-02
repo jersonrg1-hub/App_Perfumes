@@ -398,10 +398,10 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   const SizedBox(height: AppSpacing.sm),
                 ],
                 Builder(builder: (context) {
-                  final e = perfumesParaEtiquetas(orden, widget.perfumesMap);
-                  if (e.perfumes.isEmpty) {
+                  final pedido = PedidoEtiquetas.deOrden(orden, widget.perfumesMap);
+                  if (pedido.perfumes.isEmpty) {
                     // Catálogo aún cargando (mapa vacío) o pedido sin ítems: nada.
-                    if (e.sinCatalogo == 0 || widget.perfumesMap.isEmpty) {
+                    if (pedido.sinCatalogo == 0 || widget.perfumesMap.isEmpty) {
                       return const SizedBox.shrink();
                     }
                     return Padding(
@@ -415,7 +415,7 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                   }
                   final impresa = pedidoImpreso(
                       ref.watch(etiquetasImpresasProvider).valueOrNull ?? const <String>{},
-                      PedidoEtiquetas.deOrden(orden, widget.perfumesMap));
+                      pedido);
                   return Padding(
                     padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                     child: Column(
@@ -442,15 +442,13 @@ class _OrdenAgrupadaCardState extends ConsumerState<OrdenAgrupadaCard> {
                       child: OutlinedButton.icon(
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => EtiquetasScreen(pedidos: [
-                              PedidoEtiquetas.deOrden(orden, widget.perfumesMap)
-                            ]),
+                            builder: (_) => EtiquetasScreen(pedidos: [pedido]),
                           ),
                         ),
                         icon: const Icon(Icons.label_outline_rounded, size: 16),
                         label: Text(impresa
-                            ? 'Reimprimir etiquetas (${e.perfumes.length})'
-                            : 'Etiquetas (${e.perfumes.length})'),
+                            ? 'Reimprimir etiquetas (${pedido.perfumes.length})'
+                            : 'Etiquetas (${pedido.perfumes.length})'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.primaryDark,
                           side: const BorderSide(color: AppColors.primaryLight),

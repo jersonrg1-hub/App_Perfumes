@@ -5,7 +5,6 @@ import 'package:perfuteca/core/utils/direccion_mapa.dart';
 import 'package:perfuteca/core/utils/whatsapp_launcher.dart';
 import 'package:perfuteca/features/catalogo/providers/catalogo_provider.dart'
     show perfumesMapProvider;
-import 'package:perfuteca/features/etiquetas/etiquetas_orden.dart';
 import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/providers/etiquetas_impresas_provider.dart';
 import 'package:perfuteca/features/etiquetas/screens/etiquetas_screen.dart';

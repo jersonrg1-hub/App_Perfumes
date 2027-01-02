@@ -169,6 +169,22 @@ void main() {
     });
   });
 
+  test('apagar "seguir solo" durante la cuenta la detiene', () {
+    fakeAsync((async) {
+      final imp = _Imp();
+      final l = _crear(async, imp, _dos);
+      l.ctrl.imprimirTodo();
+      async.flushMicrotasks();
+      expect(l.estado.pausa, PausaLote.cuenta);
+      l.c.read(continuoEtiquetasProvider.notifier).cambiar(false);
+      async.flushMicrotasks();
+      expect(l.estado.pausa, PausaLote.detenida);
+      async.elapse(const Duration(seconds: 10));
+      expect(imp.impresas, [0, 1]);
+      l.c.dispose();
+    });
+  });
+
   test('"Terminar aquí" en la cuenta no imprime el siguiente', () {
     fakeAsync((async) {
       final imp = _Imp();

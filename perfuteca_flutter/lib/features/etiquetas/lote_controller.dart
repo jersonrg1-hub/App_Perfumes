@@ -275,6 +275,11 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
     state = state.copyWith(pausa: PausaLote.detenida);
   }
 
+  /// Cambió "Seguir solo entre pedidos": apagarlo detiene la cuenta en curso.
+  void alCambiarContinuo(bool continuo) {
+    if (!continuo) pausar();
+  }
+
   /// Deja los pedidos que faltan para después.
   void terminarAqui() {
     if (ocupado) return;
@@ -450,7 +455,7 @@ final loteEtiquetasProvider = StateNotifierProvider.autoDispose
   ref.listen(impresionControllerProvider, (_, __) => c.alCambiarImpresion());
   ref.listen(ajustesEtiquetasVersionProvider, (_, __) => c.olvidarPreparadas());
   // Que las preferencias estén cargadas cuando se lean.
-  ref.listen(continuoEtiquetasProvider, (_, __) {});
+  ref.listen(continuoEtiquetasProvider, (_, next) => c.alCambiarContinuo(next.valueOrNull ?? true));
   ref.listen(avisosEtiquetasActivosProvider, (_, __) {});
   return c;
 });

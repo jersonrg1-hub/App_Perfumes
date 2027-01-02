@@ -190,14 +190,20 @@ class _EtiquetaMarcaCardState extends ConsumerState<_EtiquetaMarcaCard> {
   Future<void> _cambiarLogo() async {
     final x = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (x == null || !mounted) return;
-    final ruta = await ref
-        .read(ajustesEtiquetasStoreProvider)
-        .copiarImagen(x.path, 'logo_$_slug');
-    // Un logo nuevo reusa la ruta del anterior: sin esto se ve el viejo.
-    await FileImage(File(ruta)).evict();
-    if (!mounted) return;
-    await _guardar(
-        MarcaAjuste(marcaArriba: _ajuste?.marcaArriba, logoPropioPath: ruta));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ruta = await ref
+          .read(ajustesEtiquetasStoreProvider)
+          .copiarImagen(x.path, 'logo_$_slug');
+      // Un logo nuevo reusa la ruta del anterior: sin esto se ve el viejo.
+      await FileImage(File(ruta)).evict();
+      if (!mounted) return;
+      await _guardar(
+          MarcaAjuste(marcaArriba: _ajuste?.marcaArriba, logoPropioPath: ruta));
+    } catch (e) {
+      messenger.showSnackBar(
+          SnackBar(content: Text('No se pudo guardar la imagen: $e')));
+    }
   }
 
   @override

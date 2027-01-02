@@ -173,6 +173,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
   }
 
   void _imprimirTodo() {
+    _tocado = true; // los impresos que lleguen tarde ya no cambian la selección
     setState(_alInicio);
     _imprimir();
   }
@@ -376,6 +377,12 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
                         TextButton(
                           onPressed: _preparando ? null : _imprimir,
                           child: Text(_varios ? 'Empezar de nuevo este pedido' : 'Empezar de nuevo'),
+                        ),
+                      // Dejar los pedidos que faltan para después.
+                      if (estado.fase == FaseImpresion.error && _varios)
+                        TextButton(
+                          onPressed: _preparando ? null : () => setState(_alInicio),
+                          child: const Text('Terminar aquí'),
                         ),
                     ],
             ),

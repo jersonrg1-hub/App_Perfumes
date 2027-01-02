@@ -400,4 +400,22 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('etiquetas_avisos'), isFalse);
   });
+
+  testWidgets('con error en un lote de varios pedidos, "Terminar aquí" deja el resto', (t) async {
+    final imp = _Imp(fallarEn: 1);
+    await _montar(t, imp, pedidos: [_ana, _luis]);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(find.text('Terminar aquí'), findsOneWidget);
+    await _tocarYEsperar(t, find.text('Terminar aquí'));
+    expect(find.text('Imprimir (3)'), findsOneWidget); // vuelve al inicio
+    expect(imp.impresas, [0]);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('etiquetas_impresas'), isEmpty); // Ana no terminó
+  });
+
+  testWidgets('con un solo pedido no hay "Terminar aquí" en el error', (t) async {
+    await _montar(t, _Imp(fallarEn: 1));
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(find.text('Terminar aquí'), findsNothing);
+  });
 }

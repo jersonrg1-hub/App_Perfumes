@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,13 +16,25 @@ import 'package:perfuteca/models/perfume.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Imp implements ImpresoraEtiquetas {
-  _Imp({this.fallarEn});
+  _Imp({this.fallarEn, this.fallarConectar = false, this.bloquearEn});
   int? fallarEn;
+  bool fallarConectar;
+
+  /// Índice que se queda imprimiendo hasta completar [bloqueo].
+  int? bloquearEn;
+  final bloqueo = Completer<void>();
   final impresas = <int>[];
   @override
-  Future<void> conectar() async {}
+  Future<void> conectar() async {
+    if (fallarConectar) {
+      fallarConectar = false;
+      throw const ImpresoraException('No se encontró la impresora');
+    }
+  }
+
   @override
   Future<void> imprimirUna(EtiquetaBits e) async {
+    if (e.indice == bloquearEn) await bloqueo.future;
     if (e.indice == fallarEn) {
       fallarEn = null;
       throw const ImpresoraException('Sin etiquetas');
@@ -54,6 +68,10 @@ const _ana = PedidoEtiquetas(
 const _luis = PedidoEtiquetas(idCompra: 'B', cliente: 'Luis', perfumes: [_oud], claves: ['B#4']);
 const _dos = [_ana, _luis];
 const _solo = [_ana];
+const _tres = [
+  PedidoEtiquetas(
+      idCompra: 'C', cliente: 'Carla', perfumes: [_yara, _habik, _oud], claves: ['C#5', 'C#6', 'C#7']),
+];
 
 class _Lote {
   _Lote(this.c, this.pedidos, this.preparados, this.pantalla, this.avisos);
@@ -308,6 +326,110 @@ void main() {
       async.flushMicrotasks();
       expect(imp.impresas, [0, 1, 2]);
       expect(l.impresos, isEmpty); // sin claves: no se recuerda
+      l.c.dispose();
+    });
+  });
+  test('salir a mitad del pedido guarda los frascos que ya salieron', () {
+    fakeAsync((async) {
+      final imp = _Imp(bloquearEn: 2);
+      final l = _crear(async, imp, _tres);
+      l.ctrl.imprimirTodo();
+      async.flushMicrotasks();
+      expect(imp.impresas, [0, 1]);
+      expect(l.impresos, {'C#5', 'C#6'}); // sin esperar a que termine el pedido
+      expect(l.pantalla.cambios.last, isTrue);
+      l.c.dispose(); // sale de la pantalla con la 3 imprimiendo
+      imp.bloqueo.complete();
+      async.flushMicrotasks();
+      List<String>? guardadas;
+      SharedPreferences.getInstance().then((p) => guardadas = p.getStringList('etiquetas_impresas'));
+      async.flushMicrotasks();
+      expect(guardadas, ['C#5', 'C#6']);
+      expect(l.pantalla.cambios.last, isFalse);
+    });
+  });
+
+  test('falla al preparar el pedido siguiente: se detiene en la pausa y avisa', () {
+    fakeAsync((async) {
+      SharedPreferences.setMockInitialValues({'etiquetas_avisos': true});
+      final imp = _Imp();
+      final avisos = _Avisos();
+      var fallosOud = 2; // el adelanto y el intento tras la cuenta
+      final c = ProviderContainer(overrides: [
+        prepararBitsProvider.overrideWithValue((p) async {
+          if (p == _oud && fallosOud > 0) {
+            fallosOud--;
+            throw StateError('sin fuente');
+          }
+          return const [0];
+        }),
+        impresoraEtiquetasProvider.overrideWithValue(imp),
+        impresionControllerProvider.overrideWith((ref) => ImpresionController(imp)),
+        avisoEtiquetasProvider.overrideWithValue(avisos),
+        pantallaEncendidaProvider.overrideWithValue(_Pantalla()),
+      ]);
+      c.read(etiquetasImpresasProvider.future);
+      c.read(continuoEtiquetasProvider.future);
+      c.read(avisosEtiquetasActivosProvider.future);
+      async.flushMicrotasks();
+      c.listen(loteEtiquetasProvider(_dos), (_, __) {});
+      final ctrl = c.read(loteEtiquetasProvider(_dos).notifier);
+      ctrl.imprimirTodo();
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: kSegundosContinuo));
+      async.flushMicrotasks();
+      final e = c.read(loteEtiquetasProvider(_dos));
+      expect(e.tramo, 0);
+      expect(e.pausa, PausaLote.detenida);
+      expect(e.errorPreparar, contains('Oud'));
+      expect(avisos.tipos, [TipoAviso.pedidoListo, TipoAviso.fallo]);
+      expect(imp.impresas, [0, 1]);
+
+      ctrl.siguientePedido();
+      async.flushMicrotasks();
+      expect(imp.impresas, [0, 1, 0]);
+      expect(c.read(loteEtiquetasProvider(_dos)).tramo, 1);
+      c.dispose();
+    });
+  });
+
+  test('"sí salió" fuera de un error no marca ni imprime', () {
+    fakeAsync((async) {
+      final imp = _Imp();
+      final l = _crear(async, imp, _solo);
+      l.ctrl.siSalio();
+      async.flushMicrotasks();
+      expect(imp.impresas, isEmpty);
+      expect(l.impresos, isEmpty);
+      l.c.dispose();
+    });
+  });
+
+  test('guardar un ajuste de etiqueta hace preparar de nuevo el pedido siguiente', () {
+    fakeAsync((async) {
+      final l = _crear(async, _Imp(), _dos, continuo: false);
+      l.ctrl.imprimirTodo();
+      async.flushMicrotasks();
+      l.c.read(ajustesEtiquetasVersionProvider.notifier).state++;
+      l.ctrl.siguientePedido();
+      async.flushMicrotasks();
+      expect(l.preparados, [_yara, _habik, _oud, _oud]);
+      l.c.dispose();
+    });
+  });
+
+  test('un error al conectar no marca nada (ni con "sí salió")', () {
+    fakeAsync((async) {
+      final imp = _Imp(fallarConectar: true);
+      final l = _crear(async, imp, _solo);
+      l.ctrl.imprimirTodo();
+      async.flushMicrotasks();
+      expect(l.c.read(impresionControllerProvider).fallaAlConectar, isTrue);
+      expect(l.impresos, isEmpty);
+      l.ctrl.siSalio();
+      async.flushMicrotasks();
+      expect(imp.impresas, isEmpty);
+      expect(l.impresos, isEmpty);
       l.c.dispose();
     });
   });

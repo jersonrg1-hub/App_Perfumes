@@ -101,6 +101,8 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
   })  : _preparar = preparar,
         _pantalla = pantalla,
         unaSola = pedidos.fold(0, (s, p) => s + p.perfumes.length) == 1,
+        // No es autoDispose: sigue vivo para guardar aunque se salga del lote.
+        _impresas = _ref.read(etiquetasImpresasProvider.notifier),
         super(const EstadoLote()) {
     final impresos = _ref.read(etiquetasImpresasProvider).valueOrNull;
     _seleccion(incluidasIniciales(pedidos, impresos ?? const {}));
@@ -116,6 +118,7 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
   final List<PedidoEtiquetas> pedidos;
   final PrepararBits _preparar;
   final PantallaEncendida _pantalla;
+  final EtiquetasImpresasNotifier _impresas;
 
   /// Una sola etiqueta en todo el lote: se puede pedir copias.
   final bool unaSola;
@@ -124,6 +127,11 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
   final _preparadas = <Perfume, Future<List<int>>>{};
   Timer? _cuenta;
   bool _pantallaActiva = false;
+
+  /// Tramo que se está imprimiendo y hasta qué etiqueta ya se guardó: los
+  /// frascos se marcan a medida que salen (salir a mitad no los pierde).
+  TramoLote? _enCurso;
+  int _marcadasHasta = 0;
 
   ImpresionController get _impresion => _ref.read(impresionControllerProvider.notifier);
   EstadoImpresion get _estadoImpresion => _ref.read(impresionControllerProvider);
@@ -228,25 +236,38 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
 
   Future<void> siguientePedido() async {
     _cancelarCuenta();
-    if (ocupado || state.tramo + 1 >= state.tramos.length) return;
+    if (ocupado || state.tramo + 1 >= state.tramos.length) {
+      // Que la cuenta no quede congelada si no se pudo seguir.
+      if (state.pausa == PausaLote.cuenta) state = state.copyWith(pausa: PausaLote.detenida);
+      return;
+    }
     state = state.copyWith(tramo: state.tramo + 1, pausa: PausaLote.ninguna);
     _impresion.reiniciar();
     await _imprimirTramo();
   }
 
   /// Desde la que falló, preparando todo otra vez (toma lo editado).
-  Future<void> reintentar() =>
-      _imprimirTramo(desde: _estadoImpresion.fallaEn ?? 0, rehacer: true);
+  Future<void> reintentar() async {
+    if (!_enError) return;
+    await _imprimirTramo(desde: _estadoImpresion.fallaEn ?? 0, rehacer: true);
+  }
 
-  /// La que falló sí salió: se marca y se sigue con la siguiente.
+  /// La que falló sí salió: se marca y se sigue con la siguiente. No aplica
+  /// si falló al conectar (esa seguro no salió).
   Future<void> siSalio() async {
+    if (!_enError || _estadoImpresion.fallaAlConectar) return;
     final f = _estadoImpresion.fallaEn ?? 0;
     if (state.tramo < state.tramos.length) _marcar(state.tramos[state.tramo], f, f + 1);
     await _imprimirTramo(desde: f + 1);
   }
 
   /// El pedido actual desde la primera, preparando todo otra vez.
-  Future<void> empezarDeNuevo() => _imprimirTramo(rehacer: true);
+  Future<void> empezarDeNuevo() async {
+    if (!_enError) return;
+    await _imprimirTramo(rehacer: true);
+  }
+
+  bool get _enError => !ocupado && _estadoImpresion.fase == FaseImpresion.error;
 
   void pausar() {
     if (state.pausa != PausaLote.cuenta) return;
@@ -272,10 +293,19 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
     try {
       bits = await _bitsDe(perfumesDe(tramo));
     } on _FalloPreparar catch (e) {
-      if (mounted) {
+      if (!mounted) return;
+      final msg = 'No se pudo preparar la etiqueta de ${e.perfume.nombre}: ${e.error}';
+      if (state.tramo > 0) {
+        // A mitad del lote (p. ej. tras la cuenta): vuelve a la pausa del
+        // pedido anterior; "Imprimir siguiente pedido" reintenta este.
         state = state.copyWith(
             preparando: false,
-            errorPreparar: 'No se pudo preparar la etiqueta de ${e.perfume.nombre}: ${e.error}');
+            errorPreparar: msg,
+            tramo: state.tramo - 1,
+            pausa: PausaLote.detenida);
+        _avisar(TipoAviso.fallo);
+      } else {
+        state = state.copyWith(preparando: false, errorPreparar: msg);
       }
       return;
     }
@@ -284,12 +314,15 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
     if (quedan) _adelantar(state.tramos[state.tramo + 1]);
     // imprimir() pasa a "conectando" antes de su primer await: la pantalla
     // no se apaga entre preparar e imprimir.
+    _enCurso = tramo;
+    _marcadasHasta = desde;
     final impresion = _impresion.imprimir(bits, desde: desde);
     state = state.copyWith(preparando: false);
     await impresion;
     if (!mounted) return;
     final e = _estadoImpresion;
-    _marcar(tramo, desde, e.hechas);
+    _marcarAvance(e.hechas);
+    _enCurso = null;
     _avisar(avisoAlTerminar(fase: e.fase, quedanPedidos: quedan, etiquetasLote: state.total));
     if (e.fase == FaseImpresion.terminada && quedan) _trasTramo();
   }
@@ -329,7 +362,15 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
     final claves = clavesDe(t);
     final nuevas = [for (var i = desde; i < hasta && i < claves.length; i++) claves[i]];
     if (nuevas.isEmpty) return;
-    unawaited(_ref.read(etiquetasImpresasProvider.notifier).marcar(nuevas));
+    unawaited(_impresas.marcar(nuevas));
+  }
+
+  /// Guarda las etiquetas del tramo en curso que ya salieron (las < [hechas]).
+  void _marcarAvance(int hechas) {
+    final t = _enCurso;
+    if (t == null || hechas <= _marcadasHasta) return;
+    _marcar(t, _marcadasHasta, hechas);
+    _marcadasHasta = hechas;
   }
 
   /// Sonido + vibración para no tener que mirar la pantalla (se apaga en ⋮).
@@ -366,7 +407,17 @@ class LoteEtiquetasController extends StateNotifier<EstadoLote> {
   // ── Pantalla ───────────────────────────────────────────────────────────────
 
   /// Lo llama el provider cuando cambia la impresión.
-  void alCambiarImpresion() => _actualizarPantalla();
+  void alCambiarImpresion() {
+    if (!mounted) return;
+    final e = _estadoImpresion;
+    // En "imprimiendo", hechas == i: ya salieron las anteriores a i.
+    if (e.fase == FaseImpresion.imprimiendo ||
+        e.fase == FaseImpresion.terminada ||
+        e.fase == FaseImpresion.error) {
+      _marcarAvance(e.hechas);
+    }
+    _actualizarPantalla();
+  }
 
   void _actualizarPantalla() {
     final activa = state.preparando || state.pausa == PausaLote.cuenta || _impresion.ocupado;

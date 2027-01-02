@@ -75,6 +75,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
         for (final t in ref.read(loteEtiquetasProvider(_pedidos)).tramos) ...ctrl.perfumesDe(t)
       ];
       for (var i = 0; i < lista.length; i++) {
+        if (!mounted) return;
         final png = await usarProvider(ref, etiquetaImagenProvider(lista[i]).future, aPng);
         await Gal.putImageBytes(png,
             album: 'Etiquetas Perfuteca', name: 'etiqueta_${slugMarca(lista[i].nombre)}_$i');

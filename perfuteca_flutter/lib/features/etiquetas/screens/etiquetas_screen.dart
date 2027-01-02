@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
+import 'package:perfuteca/features/etiquetas/aviso_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/etiqueta_ids.dart';
 import 'package:perfuteca/features/etiquetas/etiqueta_renderer.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
@@ -147,9 +150,20 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
     final controller = ref.read(impresionControllerProvider.notifier);
     await controller.imprimir(bits, desde: desde);
     if (!mounted) return;
-    if (ref.read(impresionControllerProvider).fase == FaseImpresion.terminada) {
-      _terminoTramo(tramos);
-    }
+    final fase = ref.read(impresionControllerProvider).fase;
+    _avisar(avisoAlTerminar(
+      fase: fase,
+      quedanPedidos: _tramo + 1 < tramos.length,
+      etiquetasLote: tramos.fold(0, (s, t) => s + _perfumesDe(t).length),
+    ));
+    if (fase == FaseImpresion.terminada) _terminoTramo(tramos);
+  }
+
+  /// Sonido + vibración para no tener que mirar la pantalla (se apaga en ⋮).
+  void _avisar(TipoAviso? tipo) {
+    if (tipo == null) return;
+    if (!(ref.read(avisosEtiquetasActivosProvider).valueOrNull ?? true)) return;
+    unawaited(ref.read(avisoEtiquetasProvider).avisar(tipo));
   }
 
   void _terminoTramo(List<TramoLote> tramos) {
@@ -192,6 +206,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
   Widget build(BuildContext context) {
     final estado = ref.watch(impresionControllerProvider);
     final impresos = ref.watch(etiquetasImpresasProvider).valueOrNull ?? const <String>{};
+    final avisos = ref.watch(avisosEtiquetasActivosProvider).valueOrNull ?? true;
     final ocupado = _preparando ||
         estado.fase == FaseImpresion.conectando ||
         estado.fase == FaseImpresion.imprimiendo;
@@ -273,9 +288,14 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
           title: const Text('Etiquetas'),
           actions: [
             PopupMenuButton<String>(
-              onSelected: (_) => _guardarImagenes(),
-              itemBuilder: (_) =>
-                  const [PopupMenuItem(value: 'g', child: Text('Guardar imágenes'))],
+              onSelected: (v) => v == 'a'
+                  ? ref.read(avisosEtiquetasActivosProvider.notifier).cambiar(!avisos)
+                  : _guardarImagenes(),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'g', child: Text('Guardar imágenes')),
+                CheckedPopupMenuItem(
+                    value: 'a', checked: avisos, child: const Text('Avisos con sonido')),
+              ],
             ),
           ],
         ),

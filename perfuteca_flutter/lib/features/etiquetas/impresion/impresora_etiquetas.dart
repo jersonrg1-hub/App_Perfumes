@@ -27,4 +27,8 @@ abstract class ImpresoraEtiquetas {
   Future<void> conectar();
   Future<void> imprimirUna(EtiquetaBits etiqueta);
   Future<void> desconectar();
+
+  /// Desconecta tras un rato sin uso: imprimir otro pedido enseguida no
+  /// vuelve a conectar desde cero. Un [conectar] lo cancela.
+  void soltar();
 }

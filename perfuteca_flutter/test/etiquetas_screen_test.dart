@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -15,12 +16,21 @@ class _Imp implements ImpresoraEtiquetas {
   /// Índice que falla una sola vez con 'Sin etiquetas'.
   int? fallarEn;
   final impresas = <int>[];
+
+  /// Bits de cada etiqueta enviada (para ver si se volvió a preparar).
+  final enviadas = <List<int>>[];
   int desconexiones = 0;
+  int soltadas = 0;
+
+  /// Si no es null, cada etiqueta espera a que se complete (imprime "lento").
+  Completer<void>? espera;
 
   @override
   Future<void> conectar() async {}
   @override
   Future<void> imprimirUna(EtiquetaBits e) async {
+    await espera?.future;
+    enviadas.add(e.bits);
     if (e.indice == fallarEn) {
       fallarEn = null;
       throw const ImpresoraException('Sin etiquetas');
@@ -30,33 +40,65 @@ class _Imp implements ImpresoraEtiquetas {
 
   @override
   Future<void> desconectar() async => desconexiones++;
+  @override
+  void soltar() => soltadas++;
 }
 
-Future<ui.Image> _blanca() async {
+/// Simula editar la etiqueta: 0 = blanca, 1 = negra.
+final _version = StateProvider<int>((ref) => 0);
+
+Future<ui.Image> _llena(int color) async {
   final rec = ui.PictureRecorder();
-  ui.Canvas(rec).drawRect(const ui.Rect.fromLTWH(0, 0, 472, 136),
-      ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+  ui.Canvas(rec).drawRect(
+      const ui.Rect.fromLTWH(0, 0, 472, 136), ui.Paint()..color = ui.Color(color));
   return rec.endRecording().toImage(472, 136);
 }
+
+Future<ui.Image> _blanca() => _llena(0xFFFFFFFF);
 
 const yara = Perfume(idPerfume: '12', marca: 'Lattafa', nombre: 'Yara');
 const habik = Perfume(idPerfume: '13', marca: 'Lattafa', nombre: 'Habik');
 
-Future<void> _montar(WidgetTester t, _Imp imp, {String? fallaRenderDe}) async {
+Future<void> _montar(WidgetTester t, _Imp imp,
+    {String? fallaRenderDe, bool conRuta = false}) async {
   final img = await t.runAsync(_blanca);
+  final negra = await t.runAsync(() => _llena(0xFF000000));
+  const pantalla = EtiquetasScreen(perfumes: [yara, habik, yara]);
   await t.pumpWidget(ProviderScope(
     overrides: [
       etiquetaImagenProvider.overrideWith((ref, p) async {
         if (p.nombre == fallaRenderDe) throw StateError('sin fuente');
-        return img!;
+        return ref.watch(_version) == 0 ? img! : negra!;
       }),
       impresoraEtiquetasProvider.overrideWithValue(imp),
       impresionControllerProvider.overrideWith((ref) => ImpresionController(imp)),
     ],
-    child: const MaterialApp(home: EtiquetasScreen(perfumes: [yara, habik, yara])),
+    child: MaterialApp(
+      home: conRuta
+          ? Builder(
+              builder: (c) => TextButton(
+                  onPressed: () => Navigator.of(c)
+                      .push(MaterialPageRoute<void>(builder: (_) => pantalla)),
+                  child: const Text('abrir')))
+          : pantalla,
+    ),
   ));
   await t.pumpAndSettle();
+  if (conRuta) {
+    await t.tap(find.text('abrir'));
+    await t.pumpAndSettle();
+  }
 }
+
+/// Como pumpAndSettle, pero con spinners girando (nunca "asientan").
+Future<void> _avanzar(WidgetTester t) async {
+  for (var i = 0; i < 5; i++) {
+    await t.pump(const Duration(milliseconds: 200));
+  }
+}
+
+Semantics _numero(WidgetTester t, int fila) => t.widget<Semantics>(find.descendant(
+    of: find.byKey(ValueKey('numero_$fila')), matching: find.byType(Semantics), matchRoot: true).first);
 
 /// Toca [finder] y deja correr el trabajo async real (monocromo, impresora).
 Future<void> _tocarYEsperar(WidgetTester t, Finder finder) async {
@@ -131,10 +173,99 @@ void main() {
     expect(find.text('Imprimir (3)'), findsOneWidget);
   });
 
-  testWidgets('al salir de la pantalla suelta la impresora', (t) async {
+  testWidgets('al salir deja la impresora conectada un rato (no desconecta ya)', (t) async {
     final imp = _Imp();
     await _montar(t, imp);
     await t.pumpWidget(const SizedBox());
-    expect(imp.desconexiones, 1);
+    expect(imp.soltadas, 1);
+    expect(imp.desconexiones, 0);
+  });
+
+  testWidgets('numera las etiquetas en el orden en que salen y marca las impresas', (t) async {
+    t.view.physicalSize = const Size(2400, 4800); // que entren todas las filas
+    addTearDown(t.view.reset);
+    final imp = _Imp(fallarEn: 1);
+    await _montar(t, imp);
+    await t.tap(find.byKey(const ValueKey('incluir_0'))); // quita la 1.ª Yara
+    await t.pump();
+    expect(find.byKey(const ValueKey('numero_0')), findsNothing);
+    expect(_numero(t, 1).properties.label, 'Etiqueta 1, pendiente');
+    expect(_numero(t, 2).properties.label, 'Etiqueta 2, pendiente');
+
+    await _tocarYEsperar(t, find.text('Imprimir (2)'));
+    expect(_numero(t, 1).properties.label, 'Etiqueta 1, impresa');
+    expect(_numero(t, 2).properties.label, 'Etiqueta 2, falló');
+
+    await _tocarYEsperar(t, find.text('Reintentar desde la 2'));
+    expect(_numero(t, 1).properties.label, 'Etiqueta 1, impresa');
+    expect(_numero(t, 2).properties.label, 'Etiqueta 2, impresa');
+  });
+
+  testWidgets('al reintentar se vuelven a preparar (toma lo editado)', (t) async {
+    final imp = _Imp(fallarEn: 1);
+    await _montar(t, imp);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(imp.enviadas.every((b) => !b.contains(1)), isTrue); // blancas
+
+    // Editar la etiqueta mientras está el error.
+    ProviderScope.containerOf(t.element(find.byType(EtiquetasScreen)))
+        .read(_version.notifier)
+        .state = 1;
+    await t.pump();
+    await _tocarYEsperar(t, find.text('Reintentar desde la 2'));
+    expect(imp.impresas, [0, 1, 2]);
+    expect(imp.enviadas.last.contains(1), isTrue); // ya negra
+  });
+
+  testWidgets('"sí salió" sigue con la siguiente sin repetirla', (t) async {
+    final imp = _Imp(fallarEn: 1);
+    await _montar(t, imp);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    await _tocarYEsperar(t, find.text('La 2 sí salió: seguir con la 3'));
+    expect(imp.impresas, [0, 2]);
+    expect(find.text('Listo: 3 impresas'), findsOneWidget);
+  });
+
+  testWidgets('si la última falló, "sí salió" termina el lote', (t) async {
+    final imp = _Imp(fallarEn: 2);
+    await _montar(t, imp);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    await _tocarYEsperar(t, find.text('La 3 sí salió: terminar'));
+    expect(imp.impresas, [0, 1]);
+    expect(find.text('Listo: 3 impresas'), findsOneWidget);
+  });
+
+  testWidgets('salir mientras imprime pide confirmar; "Seguir aquí" no sale', (t) async {
+    final imp = _Imp()..espera = Completer<void>();
+    await _montar(t, imp, conRuta: true);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(find.textContaining('Imprimiendo 1 de 3'), findsOneWidget);
+
+    await t.pageBack();
+    await _avanzar(t);
+    expect(find.text('Se está imprimiendo'), findsOneWidget);
+    await t.tap(find.text('Seguir aquí'));
+    await _avanzar(t);
+    expect(find.byType(EtiquetasScreen), findsOneWidget);
+
+    await t.pageBack();
+    await _avanzar(t);
+    await t.tap(find.text('Salir'));
+    await _avanzar(t);
+    expect(find.byType(EtiquetasScreen), findsNothing);
+    imp.espera!.complete();
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    expect(imp.impresas, [0]); // terminó la que salía, no siguió
+    expect(imp.desconexiones, 0);
+  });
+
+  testWidgets('el lápiz se desactiva mientras imprime', (t) async {
+    final imp = _Imp()..espera = Completer<void>();
+    await _montar(t, imp);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    final lapiz = t.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.edit_outlined).first);
+    expect(lapiz.onPressed, isNull);
+    imp.espera!.complete();
+    await _tocarYEsperar(t, find.byType(EtiquetasScreen));
   });
 }

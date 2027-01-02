@@ -1,0 +1,232 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gal/gal.dart';
+import 'package:perfuteca/features/etiquetas/etiqueta_renderer.dart';
+import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
+import 'package:perfuteca/features/etiquetas/impresion/impresora_etiquetas.dart';
+import 'package:perfuteca/features/etiquetas/providers/etiquetas_provider.dart';
+import 'package:perfuteca/features/etiquetas/screens/editor_etiqueta_screen.dart';
+import 'package:perfuteca/models/perfume.dart';
+import 'package:perfuteca/theme/app_colors.dart';
+import 'package:perfuteca/theme/app_spacing.dart';
+import 'package:perfuteca/theme/app_text_styles.dart';
+
+/// Vista previa e impresión de un lote: una etiqueta por frasco.
+class EtiquetasScreen extends ConsumerStatefulWidget {
+  const EtiquetasScreen({super.key, required this.perfumes, this.sinCatalogo = 0});
+  final List<Perfume> perfumes;
+  final int sinCatalogo;
+
+  @override
+  ConsumerState<EtiquetasScreen> createState() => _EtiquetasScreenState();
+}
+
+class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
+  late final Set<int> _incluidas = {for (var i = 0; i < widget.perfumes.length; i++) i};
+  int _copias = 1;
+
+  bool get _unaSola => widget.perfumes.length == 1;
+
+  List<Perfume> get _aImprimir => [
+        for (var i = 0; i < widget.perfumes.length; i++)
+          if (_incluidas.contains(i))
+            for (var c = 0; c < (_unaSola ? _copias : 1); c++) widget.perfumes[i],
+      ];
+
+  Future<List<EtiquetaBits>> _bits() async {
+    final lista = _aImprimir;
+    return [
+      for (var i = 0; i < lista.length; i++)
+        EtiquetaBits(
+          indice: i,
+          bits: await aMonocromo(await ref.read(etiquetaImagenProvider(lista[i]).future)),
+          ancho: kAnchoEtiqueta,
+          alto: kAltoEtiqueta,
+        ),
+    ];
+  }
+
+  Future<void> _imprimir() async {
+    final bits = await _bits();
+    if (!mounted) return;
+    await ref.read(impresionControllerProvider.notifier).imprimir(bits);
+  }
+
+  Future<void> _guardarImagenes() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final lista = _aImprimir;
+      for (var i = 0; i < lista.length; i++) {
+        final png = await aPng(await ref.read(etiquetaImagenProvider(lista[i]).future));
+        await Gal.putImageBytes(png,
+            album: 'Etiquetas Perfuteca', name: 'etiqueta_${lista[i].nombre}_$i');
+      }
+      messenger.showSnackBar(
+          SnackBar(content: Text('${lista.length} imágenes en "Etiquetas Perfuteca"')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('No se pudieron guardar: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final estado = ref.watch(impresionControllerProvider);
+    final ocupado = estado.fase == FaseImpresion.conectando ||
+        estado.fase == FaseImpresion.imprimiendo;
+    final n = _aImprimir.length;
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.surface,
+        title: const Text('Etiquetas'),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (_) => _guardarImagenes(),
+            itemBuilder: (_) =>
+                const [PopupMenuItem(value: 'g', child: Text('Guardar imágenes'))],
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        children: [
+          if (widget.sinCatalogo > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.md),
+              child: Text(
+                '${widget.sinCatalogo} frasco(s) sin perfume en el catálogo: sin etiqueta.',
+                style: AppTextStyles.bodySmall.copyWith(color: AppColors.warning),
+              ),
+            ),
+          for (var i = 0; i < widget.perfumes.length; i++)
+            _FilaEtiqueta(
+              indice: i,
+              perfume: widget.perfumes[i],
+              incluida: _incluidas.contains(i),
+              onIncluir: ocupado
+                  ? null
+                  : (v) => setState(() => v ? _incluidas.add(i) : _incluidas.remove(i)),
+            ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _EstadoImpresion(estado: estado),
+              if (_unaSola)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                        onPressed: _copias > 1 ? () => setState(() => _copias--) : null,
+                        icon: const Icon(Icons.remove_circle_outline)),
+                    Text('$_copias copia${_copias == 1 ? '' : 's'}',
+                        style: AppTextStyles.body),
+                    IconButton(
+                        onPressed: () => setState(() => _copias++),
+                        icon: const Icon(Icons.add_circle_outline)),
+                  ],
+                ),
+              SizedBox(
+                width: double.infinity,
+                child: estado.fase == FaseImpresion.error
+                    ? FilledButton.icon(
+                        onPressed: () =>
+                            ref.read(impresionControllerProvider.notifier).reintentar(),
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: Text('Reintentar desde la ${(estado.fallaEn ?? 0) + 1}'),
+                      )
+                    : FilledButton.icon(
+                        onPressed: ocupado || n == 0 ? null : _imprimir,
+                        icon: const Icon(Icons.print_rounded),
+                        label: Text('Imprimir ($n)'),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilaEtiqueta extends ConsumerWidget {
+  const _FilaEtiqueta({
+    required this.indice,
+    required this.perfume,
+    required this.incluida,
+    required this.onIncluir,
+  });
+  final int indice;
+  final Perfume perfume;
+  final bool incluida;
+  final ValueChanged<bool>? onIncluir;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final img = ref.watch(etiquetaImagenProvider(perfume));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: Row(
+        children: [
+          Checkbox(
+            key: ValueKey('incluir_$indice'),
+            value: incluida,
+            onChanged: onIncluir == null ? null : (v) => onIncluir!(v ?? false),
+          ),
+          Expanded(
+            child: AspectRatio(
+              aspectRatio: kAnchoEtiqueta / kAltoEtiqueta,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  // Papel de la etiqueta: blanco literal (no hay token blanco puro).
+                  color: Colors.white,
+                  border: Border.all(color: AppColors.primaryLight),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                ),
+                child: img.when(
+                  data: (i) => RawImage(image: i, fit: BoxFit.contain),
+                  loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  error: (e, _) => Center(child: Text('Error: $e', style: AppTextStyles.bodySmall)),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Editar',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => EditorEtiquetaScreen(perfume: perfume))),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EstadoImpresion extends StatelessWidget {
+  const _EstadoImpresion({required this.estado});
+  final EstadoImpresion estado;
+
+  @override
+  Widget build(BuildContext context) {
+    final (texto, color) = switch (estado.fase) {
+      FaseImpresion.inactiva => (null, null),
+      FaseImpresion.conectando => ('Conectando con la impresora…', AppColors.textSecondary),
+      FaseImpresion.imprimiendo =>
+        ('Imprimiendo ${estado.hechas + 1} de ${estado.total}…', AppColors.textSecondary),
+      FaseImpresion.terminada => ('Listo: ${estado.total} impresas', AppColors.success),
+      FaseImpresion.error => (estado.mensaje, AppColors.error),
+    };
+    if (texto == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Text(texto,
+          style: AppTextStyles.body.copyWith(color: color), textAlign: TextAlign.center),
+    );
+  }
+}

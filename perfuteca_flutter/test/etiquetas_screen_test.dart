@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:perfuteca/features/etiquetas/aviso_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresora_etiquetas.dart';
 import 'package:perfuteca/features/etiquetas/lote_etiquetas.dart';
@@ -46,6 +47,12 @@ class _Imp implements ImpresoraEtiquetas {
   void soltar() => soltadas++;
 }
 
+class _Avisos implements AvisoEtiquetas {
+  final tipos = <TipoAviso>[];
+  @override
+  Future<void> avisar(TipoAviso tipo) async => tipos.add(tipo);
+}
+
 /// Simula editar la etiqueta: 0 = blanca, 1 = negra.
 final _version = StateProvider<int>((ref) => 0);
 
@@ -68,8 +75,11 @@ Future<void> _montar(WidgetTester t, _Imp imp,
     {String? fallaRenderDe,
     bool conRuta = false,
     List<PedidoEtiquetas> pedidos = const [PedidoEtiquetas(perfumes: [yara, habik, yara])],
-    List<String> impresos = const []}) async {
-  SharedPreferences.setMockInitialValues({'etiquetas_impresas': impresos});
+    List<String> impresos = const [],
+    _Avisos? avisos,
+    bool avisosActivos = true}) async {
+  SharedPreferences.setMockInitialValues(
+      {'etiquetas_impresas': impresos, 'etiquetas_avisos': avisosActivos});
   final img = await t.runAsync(_blanca);
   final negra = await t.runAsync(() => _llena(0xFF000000));
   final pantalla = EtiquetasScreen(pedidos: pedidos);
@@ -80,6 +90,7 @@ Future<void> _montar(WidgetTester t, _Imp imp,
         return ref.watch(_version) == 0 ? img! : negra!;
       }),
       impresoraEtiquetasProvider.overrideWithValue(imp),
+      avisoEtiquetasProvider.overrideWithValue(avisos ?? _Avisos()),
       impresionControllerProvider.overrideWith((ref) => ImpresionController(imp)),
     ],
     child: MaterialApp(
@@ -341,5 +352,52 @@ void main() {
     expect(find.text('Listo: 2 impresas'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getStringList('etiquetas_impresas'), ['A']);
+  });
+
+  testWidgets('aviso: un pedido de 3 etiquetas avisa "lote listo" al terminar', (t) async {
+    final avisos = _Avisos();
+    await _montar(t, _Imp(), avisos: avisos);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(avisos.tipos, [TipoAviso.loteListo]);
+  });
+
+  testWidgets('aviso: "pedido listo" en la pausa y "lote listo" al final', (t) async {
+    final avisos = _Avisos();
+    await _montar(t, _Imp(), pedidos: [_ana, _luis], avisos: avisos);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(avisos.tipos, [TipoAviso.pedidoListo]);
+    await _tocarYEsperar(t, find.text('Imprimir siguiente pedido'));
+    expect(avisos.tipos, [TipoAviso.pedidoListo, TipoAviso.loteListo]);
+  });
+
+  testWidgets('aviso: si falla avisa "fallo"', (t) async {
+    final avisos = _Avisos();
+    await _montar(t, _Imp(fallarEn: 1), avisos: avisos);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(avisos.tipos, [TipoAviso.fallo]);
+  });
+
+  testWidgets('aviso: una sola etiqueta no avisa al terminar', (t) async {
+    final avisos = _Avisos();
+    await _montar(t, _Imp(), pedidos: [const PedidoEtiquetas(perfumes: [yara])], avisos: avisos);
+    await _tocarYEsperar(t, find.text('Imprimir (1)'));
+    expect(avisos.tipos, isEmpty);
+  });
+
+  testWidgets('aviso: apagado no avisa', (t) async {
+    final avisos = _Avisos();
+    await _montar(t, _Imp(fallarEn: 0), avisos: avisos, avisosActivos: false);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(avisos.tipos, isEmpty);
+  });
+
+  testWidgets('menú "Avisos con sonido" los apaga y lo guarda', (t) async {
+    await _montar(t, _Imp());
+    await t.tap(find.byType(PopupMenuButton<String>));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Avisos con sonido'));
+    await t.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('etiquetas_avisos'), isFalse);
   });
 }

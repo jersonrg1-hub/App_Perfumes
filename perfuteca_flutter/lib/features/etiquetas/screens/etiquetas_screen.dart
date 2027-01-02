@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
+import 'package:perfuteca/features/etiquetas/etiqueta_ids.dart';
 import 'package:perfuteca/features/etiquetas/etiqueta_renderer.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresion_controller.dart';
 import 'package:perfuteca/features/etiquetas/impresion/impresora_etiquetas.dart';
@@ -36,29 +39,55 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
             for (var c = 0; c < (_unaSola ? _copias : 1); c++) widget.perfumes[i],
       ];
 
-  Future<List<EtiquetaBits>> _bits() async {
+  late final ImpresoraEtiquetas _impresora;
+
+  @override
+  void initState() {
+    super.initState();
+    // Guardada aquí: en dispose no se usa ref.
+    _impresora = ref.read(impresoraEtiquetasProvider);
+  }
+
+  @override
+  void dispose() {
+    // Soltar la impresora al salir (acepta una sola conexión).
+    unawaited(_impresora.desconectar());
+    super.dispose();
+  }
+
+  /// null si la pantalla se cerró o una etiqueta no se pudo preparar.
+  Future<List<EtiquetaBits>?> _bits() async {
     final lista = _aImprimir;
-    return [
-      for (var i = 0; i < lista.length; i++)
-        EtiquetaBits(
+    final out = <EtiquetaBits>[];
+    for (var i = 0; i < lista.length; i++) {
+      if (!mounted) return null;
+      try {
+        out.add(EtiquetaBits(
           indice: i,
           bits: await usarProvider(ref, etiquetaImagenProvider(lista[i]).future, aMonocromo),
           ancho: kAnchoEtiqueta,
           alto: kAltoEtiqueta,
-        ),
-    ];
+        ));
+      } catch (e) {
+        if (!mounted) return null;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('No se pudo preparar la etiqueta de ${lista[i].nombre}: $e')));
+        return null;
+      }
+    }
+    return out;
   }
 
   Future<void> _imprimir() async {
     if (_preparando) return;
     setState(() => _preparando = true);
-    final List<EtiquetaBits> bits;
+    final List<EtiquetaBits>? bits;
     try {
       bits = await _bits();
     } finally {
       if (mounted) setState(() => _preparando = false);
     }
-    if (!mounted) return;
+    if (!mounted || bits == null) return;
     await ref.read(impresionControllerProvider.notifier).imprimir(bits);
   }
 
@@ -69,7 +98,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
       for (var i = 0; i < lista.length; i++) {
         final png = await usarProvider(ref, etiquetaImagenProvider(lista[i]).future, aPng);
         await Gal.putImageBytes(png,
-            album: 'Etiquetas Perfuteca', name: 'etiqueta_${lista[i].nombre}_$i');
+            album: 'Etiquetas Perfuteca', name: 'etiqueta_${slugMarca(lista[i].nombre)}_$i');
       }
       messenger.showSnackBar(
           SnackBar(content: Text('${lista.length} imágenes en "Etiquetas Perfuteca"')));
@@ -84,6 +113,8 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
     final ocupado = _preparando ||
         estado.fase == FaseImpresion.conectando ||
         estado.fase == FaseImpresion.imprimiendo;
+    // Tras un error el lote queda fijo hasta reintentar o empezar de nuevo.
+    final bloqueado = ocupado || estado.fase == FaseImpresion.error;
     final n = _aImprimir.length;
 
     return Scaffold(
@@ -115,7 +146,7 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
               indice: i,
               perfume: widget.perfumes[i],
               incluida: _incluidas.contains(i),
-              onIncluir: ocupado
+              onIncluir: bloqueado
                   ? null
                   : (v) => setState(() => v ? _incluidas.add(i) : _incluidas.remove(i)),
             ),
@@ -141,12 +172,14 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                        onPressed: _copias > 1 ? () => setState(() => _copias--) : null,
+                        onPressed: !bloqueado && _copias > 1
+                            ? () => setState(() => _copias--)
+                            : null,
                         icon: const Icon(Icons.remove_circle_outline)),
                     Text('$_copias copia${_copias == 1 ? '' : 's'}',
                         style: AppTextStyles.body),
                     IconButton(
-                        onPressed: () => setState(() => _copias++),
+                        onPressed: bloqueado ? null : () => setState(() => _copias++),
                         icon: const Icon(Icons.add_circle_outline)),
                   ],
                 ),
@@ -154,8 +187,9 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
                 width: double.infinity,
                 child: estado.fase == FaseImpresion.error
                     ? FilledButton.icon(
-                        onPressed: () =>
-                            ref.read(impresionControllerProvider.notifier).reintentar(),
+                        onPressed: _preparando
+                            ? null
+                            : () => ref.read(impresionControllerProvider.notifier).reintentar(),
                         icon: const Icon(Icons.refresh_rounded),
                         label: Text('Reintentar desde la ${(estado.fallaEn ?? 0) + 1}'),
                       )
@@ -165,6 +199,11 @@ class _EtiquetasScreenState extends ConsumerState<EtiquetasScreen> {
                         label: Text('Imprimir ($n)'),
                       ),
               ),
+              if (estado.fase == FaseImpresion.error)
+                TextButton(
+                  onPressed: _preparando ? null : _imprimir,
+                  child: const Text('Empezar de nuevo'),
+                ),
             ],
           ),
         ),

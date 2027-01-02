@@ -15,6 +15,7 @@ class _Imp implements ImpresoraEtiquetas {
   /// Índice que falla una sola vez con 'Sin etiquetas'.
   int? fallarEn;
   final impresas = <int>[];
+  int desconexiones = 0;
 
   @override
   Future<void> conectar() async {}
@@ -28,7 +29,7 @@ class _Imp implements ImpresoraEtiquetas {
   }
 
   @override
-  Future<void> desconectar() async {}
+  Future<void> desconectar() async => desconexiones++;
 }
 
 Future<ui.Image> _blanca() async {
@@ -41,11 +42,15 @@ Future<ui.Image> _blanca() async {
 const yara = Perfume(idPerfume: '12', marca: 'Lattafa', nombre: 'Yara');
 const habik = Perfume(idPerfume: '13', marca: 'Lattafa', nombre: 'Habik');
 
-Future<void> _montar(WidgetTester t, _Imp imp) async {
+Future<void> _montar(WidgetTester t, _Imp imp, {String? fallaRenderDe}) async {
   final img = await t.runAsync(_blanca);
   await t.pumpWidget(ProviderScope(
     overrides: [
-      etiquetaImagenProvider.overrideWith((ref, p) async => img!),
+      etiquetaImagenProvider.overrideWith((ref, p) async {
+        if (p.nombre == fallaRenderDe) throw StateError('sin fuente');
+        return img!;
+      }),
+      impresoraEtiquetasProvider.overrideWithValue(imp),
       impresionControllerProvider.overrideWith((ref) => ImpresionController(imp)),
     ],
     child: const MaterialApp(home: EtiquetasScreen(perfumes: [yara, habik, yara])),
@@ -98,5 +103,38 @@ void main() {
     expect(find.text('Preparando etiquetas…'), findsOneWidget);
     await _tocarYEsperar(t, find.text('Imprimir (3)'));
     expect(imp.impresas, [0, 1, 2]);
+  });
+
+  testWidgets('tras un error no se cambia el lote y "Empezar de nuevo" imprime todo', (t) async {
+    final imp = _Imp(fallarEn: 1);
+    await _montar(t, imp);
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(imp.impresas, [0]);
+
+    await t.tap(find.byKey(const ValueKey('incluir_1')));
+    await t.pump();
+    expect(find.text('Imprimir (3)'), findsNothing); // sigue en error, nada cambió
+    final cb = t.widget<Checkbox>(find.byKey(const ValueKey('incluir_1')));
+    expect(cb.onChanged, isNull);
+
+    await _tocarYEsperar(t, find.text('Empezar de nuevo'));
+    expect(imp.impresas, [0, 0, 1, 2]);
+    expect(find.text('Listo: 3 impresas'), findsOneWidget);
+  });
+
+  testWidgets('si una etiqueta no se puede preparar, avisa y no imprime', (t) async {
+    final imp = _Imp();
+    await _montar(t, imp, fallaRenderDe: 'Habik');
+    await _tocarYEsperar(t, find.text('Imprimir (3)'));
+    expect(find.textContaining('No se pudo preparar la etiqueta de Habik'), findsOneWidget);
+    expect(imp.impresas, isEmpty);
+    expect(find.text('Imprimir (3)'), findsOneWidget);
+  });
+
+  testWidgets('al salir de la pantalla suelta la impresora', (t) async {
+    final imp = _Imp();
+    await _montar(t, imp);
+    await t.pumpWidget(const SizedBox());
+    expect(imp.desconexiones, 1);
   });
 }
